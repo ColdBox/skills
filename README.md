@@ -247,16 +247,16 @@ Professional skills for building with [ContentBox CMS](https://contentbox.ortusb
 
 | Skill | What It Covers |
 |---|---|
-| [`overview`](./contentbox-boxlang/overview/SKILL.md) | ContentBox architecture, core services, CBHelper, commands, engine compatibility |
-| [`theme-development`](./contentbox-boxlang/theme-development/SKILL.md) | Theme structure, Theme.bx, settings, layouts, views, collection templates, CBHelper |
+| [`overview`](./contentbox-boxlang/overview/SKILL.md) | ContentBox architecture, core services, CBHelper, installation, commands |
+| [`theme-development`](./contentbox-boxlang/theme-development/SKILL.md) | Theme structure, Theme.cfc, settings, layouts, views, collection templates, CBHelper |
 | [`widget-development`](./contentbox-boxlang/widget-development/SKILL.md) | BaseWidget, renderIt(), DI services, admin editor annotations, widget locations |
-| [`module-development`](./contentbox-boxlang/module-development/SKILL.md) | ModuleConfig.bx, admin modules, interceptors, migrations, ORM entities, dependencies |
+| [`module-development`](./contentbox-boxlang/module-development/SKILL.md) | ModuleConfig.cfc, module lifecycle, admin pages, interceptors, dependencies |
 | [`admin-extension`](./contentbox-boxlang/admin-extension/SKILL.md) | Admin interception points, layout injection, content editor hooks, lifecycle events, menu registration |
 | [`two-factor-authentication`](./contentbox-boxlang/two-factor-authentication/SKILL.md) | ITwoFactorProvider interface, TwoFactorService, custom providers, trusted devices, enforcement |
 | [`api-headless`](./contentbox-boxlang/api-headless/SKILL.md) | REST API v1, JWT auth, CRUD endpoints, custom API handlers, headless frontend integration |
-| [`security-permissions`](./contentbox-boxlang/security-permissions/SKILL.md) | cbSecurity RBAC, Author/Role/Permission entities, security rules, rate limiting, CSRF |
+| [`security-permissions`](./contentbox-boxlang/security-permissions/SKILL.md) | cbSecurity RBAC, secured annotations, population control, sessions, rate limiting, CSRF |
 | [`multi-site`](./contentbox-boxlang/multi-site/SKILL.md) | Site entity, SiteService, domain resolution, site-specific content/themes/settings/menus |
-| [`media-management`](./contentbox-boxlang/media-management/SKILL.md) | Media manager, file uploads, image sizing, media delivery, cbfs storage |
+| [`media-management`](./contentbox-boxlang/media-management/SKILL.md) | Media manager, file uploads, media providers, media delivery, cbfs storage |
 | [`content-types`](./contentbox-boxlang/content-types/SKILL.md) | Entry/Page/ContentStore entities, custom fields, content helpers/mixins, renderers, lifecycle |
 
 ---

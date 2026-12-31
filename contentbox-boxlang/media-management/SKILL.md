@@ -1,153 +1,169 @@
 ---
 name: contentbox-boxlang-media-management
-description: "Use this skill when implementing ContentBox media workflows, including uploads, storage abstraction with cbfs, image handling/resizing, media delivery patterns, and governance/security controls for assets."
+description: "Use this skill when working with ContentBox media: the media manager, cbfs disks, public __media delivery, featured images, media providers, upload settings and file events."
 applyTo: "**/*.{bx,bxm,cfc,cfm,cfml}"
 ---
 
 # ContentBox Media Management (BoxLang)
 
-Work with the ContentBox media manager using BoxLang. Handle file uploads, image processing, media library organization, and media delivery.
+Media are plain files on cbfs disks. There is no media database entity.
 
-## Media Manager Overview
+## Pieces
 
-The media manager is accessible via the admin at `cbadmin/mediamanager` and provides:
+| Piece | Role |
+|-------|------|
+| `cbadmin/mediamanager` | Admin library (the `contentbox-filebrowser` module), needs `MEDIAMANAGER_ADMIN` |
+| cbfs disks | Storage. The default is `contentbox` |
+| `__media` route | Public delivery |
+| `MediaService@contentbox` | Media root, path validation and delivery providers |
 
-- File upload and management
-- Image cropping and resizing
-- Folder organization
-- File type validation
-- Media delivery via `__media` route
+## Disks
 
-## Media Service
+The `contentbox` disk is registered in `config/modules/cbfs.cfc` and points to
+`modules_app/contentbox-custom/_content`. The `cb_media_directoryRoot` setting is the media root used
+by the providers for plain paths, so keep the two pointing at the same place.
 
-```boxlang
-property name="mediaService" inject="mediaService@contentbox"
+```js
+property name="diskService" inject="DiskService@cbfs";
 
-// Upload files
-mediaService.upload( file, folder )
-
-// Find media
-mediaService.findBySlug( slug )
-mediaService.findByPath( path )
-mediaService.findAll( criteria )
-
-// Delete media
-mediaService.delete( media )
-
-// Get media URL
-mediaService.getMediaURL( media )
+var disk = diskService.get( "contentbox" );
+disk.create( path : "reports/summary.txt", contents : "Hello", overwrite : true );
+disk.exists( "reports/summary.txt" );
+disk.url( "reports/summary.txt" );
+disk.delete( "reports/summary.txt" );
 ```
 
-## Media Entity
+In handlers, views and interceptors the `cbfs( "contentbox" )` helper does the same as `get()`.
 
-```boxlang
-// Media properties
-media.getMediaID()
-media.getSlug()
-media.getFileName()
-media.getFileExtension()
-media.getFileSize()
-media.getMimeType()
-media.getFilePath()
-media.getMediaURL()
-media.getThumbnailURL()
-media.getWidth()
-media.getHeight()
-media.getAltText()
-media.getCreatedDate()
-media.getModifiedDate()
+### A Disk per Site
+
+Each site has a `mediaDisk` (default `contentbox`), chosen in the site editor from the registered
+disks. The media manager then works on that disk. Add disks to `config/modules/cbfs.cfc`, keeping the
+`contentbox` one:
+
+```js
+"disks" : {
+	// ... keep "contentbox"
+	"marketing" : {
+		provider   : "Local",
+		properties : { path : getSystemSetting( "MARKETING_MEDIA_PATH" ) }
+	}
+}
 ```
 
-## Media Delivery
+cbfs also ships `Ram` and `S3` providers. Keep S3 keys in environment variables.
 
-Media is served via the `__media` route:
+## Public Delivery
 
 ```
-GET /__media/:slug
-GET /__media/:slug/:size
+/__media/path/to/file.jpg          file under the media root
+/__media/marketing:hero/a.jpg      "disk:path" on the contentbox disk or a site's media disk
 ```
 
-### Image Sizes
+- Paths are validated; other disks and traversal attempts return `404`.
+- Anything reachable here is public. Never store private files or backups on a media disk.
+- Caching headers are sent when `cb_media_provider_caching` is true; `?cbcache=true` disables them.
+- There is no on the fly resizing and there are no size variants.
 
-ContentBox supports on-the-fly image resizing:
+In a theme:
 
-```boxlang
-// In views
-<img src="#{cb.mediaURL( media, 'thumbnail' )}#" alt="#{media.getAltText()}#">
-<img src="#{cb.mediaURL( media, 'medium' )}#" alt="#{media.getAltText()}#">
-<img src="#{cb.mediaURL( media, 'large' )}#" alt="#{media.getAltText()}#">
+```html
+<bx:output>
+<img src="#cb.siteBaseURL()#__media/images/logo.png" alt="Logo">
+</bx:output>
 ```
 
-## File Browser Integration
+## Featured Images
 
-ContentBox integrates with file browser modules for CKEditor and other editors:
+Content stores `featuredImage` as a string path (a `disk:path` value works too).
 
-```boxlang
-// File browser module name (configurable)
-property name="moduleSettings" inject="coldbox:moduleSettings:contentbox"
-fileBrowserModule = moduleSettings.contentbox.filebrowser_module_name
+```html
+<bx:output>
+<bx:if len( entry.getFeaturedImageURL() )>
+	<img src="#cb.siteBaseURL()##entry.getFeaturedImageURL()#" alt="#encodeForHTMLAttribute( entry.getTitle() )#">
+</bx:if>
+</bx:output>
 ```
 
-## Media in Content
+`cb.getContentImageURL()` returns the current page or entry image as a full URL, or the URL set with
+`cb.setMetaImageURL()`.
 
-Media can be embedded in entry/page content:
+## Media Settings
 
-```boxlang
-// Image in content
-<img src="#{cb.mediaURL( media )}#" alt="Description">
+| Setting | Meaning | Default |
+|---------|---------|---------|
+| `cb_media_directoryRoot` | Media root folder | `/contentbox-custom/_content` |
+| `cb_media_allowUploads` / `allowDelete` / `allowDownloads` | Media manager features | `true` |
+| `cb_media_createFolders` | Allow new folders | `true` |
+| `cb_media_acceptMimeTypes` | Allowed upload types, empty means any | empty |
+| `cb_media_html5uploads_maxFileSize` | Max size in MB | `100` |
+| `cb_media_html5uploads_maxFiles` | Files per batch | `25` |
+| `cb_media_provider` | Delivery provider | `CFContentMediaProvider` |
+| `cb_media_provider_caching` | Send caching headers | `true` |
 
-// With specific size
-<img src="#{cb.mediaURL( media, 'thumbnail' )}#" alt="Description">
+In the setting names with slashes, each part takes the `cb_media_` prefix. Set
+`cb_media_acceptMimeTypes` to the types your editors actually need, above all on web accessible media
+roots.
+
+## Media Providers
+
+| Provider | Behavior |
+|----------|----------|
+| `CFContentMediaProvider` | Streams the file (default) |
+| `RelocationMediaProvider` | 302 redirect to the file's public URL |
+| `ForwardMediaProvider` | Fetches the public URL and streams it back |
+
+The last two need publicly reachable file URLs. A custom provider extends `BaseProvider`:
+
+```js
+component extends="contentbox.models.media.BaseProvider" accessors="true" singleton {
+
+	function init(){
+		variables.name        = "CdnMediaProvider";
+		variables.displayName = "CDN Provider";
+		variables.description = "Redirects media to a CDN";
+		return this;
+	}
+
+	function deliverMedia( required mediaPath ){
+		location( url : "https://cdn.example.com/#arguments.mediaPath#", addToken : false );
+	}
+
+}
 ```
 
-## CBHelper Media Methods
+Register it from your module's `onLoad()`, then select it in the admin media settings:
 
-```boxlang
-property name="cb" inject="CBHelper@contentbox"
-
-// Get media URL
-cb.mediaURL( media )
-cb.mediaURL( media, "thumbnail" )
-cb.mediaURL( media, "medium" )
-cb.mediaURL( media, "large" )
-
-// Get media path
-cb.mediaPath( media )
+```js
+wirebox.getInstance( "MediaService@contentbox" )
+	.registerProvider( wirebox.getInstance( "CdnMediaProvider@mymodule" ) );
 ```
 
-## Media Storage
+## Events
 
-Media is stored using cbfs (ContentBox File System):
+| Event | Data |
+|-------|------|
+| `cbui_onMediaRequest` | `mediaPath`, `mediaProvider` |
+| `cbui_onInvalidMediaRequest` | `mediaPath` |
+| `fb_preFileUpload`, `fb_postFileUpload` | `path`, `fileField` (post adds `results`) |
+| `fb_preFileRemoval`, `fb_postFileRemoval` | `path` |
+| `fb_onFileUploadError` | `path`, `fileField`, `exception` |
 
-```boxlang
-property name="diskService" inject="DiskService@cbfs"
+The media manager also announces pre and post events for folder creation, rename and download.
 
-// Get the contentbox disk
-disk = diskService.get( "contentbox" )
-
-// Disk configuration
-// Path: expandPath( settingService.getSetting( "cb_media_directoryRoot" ) )
-// URL: siteRoot & "/modules_app/contentbox-custom/_content"
+```js
+component {
+	void function fb_postFileUpload( event, data ){
+		log.info( "Media uploaded to #arguments.data.path#" );
+	}
+}
 ```
 
 ## Best Practices
 
-1. **Use `cb.mediaURL()`** for all media URL generation
-2. **Set alt text** for accessibility
-3. **Use appropriate sizes** — thumbnail, medium, large
-4. **Validate file types** — check MIME types before processing
-5. **Organize with folders** — use folder structure for large media libraries
-6. **Handle missing media** — gracefully handle deleted or missing files
-7. **Use cbfs for storage** — leverage the disk service for file operations
-8. **Clean up orphaned media** — remove unused files periodically
-
-## Engine Compatibility
-
-This skill targets **BoxLang** engine. For CFML-specific syntax (Lucee 5+, Adobe ColdFusion 2018+), see the CFML variant of this skill.
-
-Key BoxLang advantages:
-- Cleaner script syntax without `<cfcomponent>` / `<cffunction>` tags
-- No parentheses needed for zero-argument function calls
-- `#{...}#` for inline expression output in `.bx` templates
-- Modern syntax: `?:` null coalescing, `?.` safe navigation
-- Native support for modern data structures
+1. Use cbfs disks instead of direct file functions
+2. Validate any user supplied path with `mediaService.resolveMediaPath()`; it returns an empty string
+   when the path must be refused
+3. Restrict upload types and give `MEDIAMANAGER_ADMIN` only to trusted users
+4. Size images before uploading, or use the media manager image editor
+5. Back up media folders together with the database

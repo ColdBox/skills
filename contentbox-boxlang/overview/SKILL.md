@@ -6,202 +6,162 @@ applyTo: "**/*.{bx,bxm,cfc,cfm,cfml}"
 
 # ContentBox CMS Overview (BoxLang)
 
-ContentBox is a professional open-source hybrid modular CMS (Content Management System) built on ColdBox. It supports both traditional CMS and headless architectures, running on CFML engines (Lucee, Adobe ColdFusion) and BoxLang.
+ContentBox 7 is an open source, modular CMS built on ColdBox. It works as a traditional CMS (themes, widgets, admin) and as a headless CMS (REST API). ContentBox 7 runs on BoxLang only.
 
-## Architecture
+Core stack: ColdBox 8, bx-orm 2 (Hibernate 7), cborm, qb, cfmigrations, cbsecurity, mementifier.
 
-ContentBox follows a layered modular architecture:
+ContentBox's own classes are `.cfc` files written in script `component` syntax, and its views and layouts are `.cfm` files.
+
+## Layout
 
 ```
-/ (Root App)                    ← Host ColdBox application, local dev shell
-├── modules/contentbox/         ← Core ContentBox engine
-│   ├── ModuleConfig.cfc        ← Core module configuration
-│   ├── models/                 ← Domain entities and services
-│   ├── widgets/                ← Core widgets (19 built-in)
-│   ├── themes/default/         ← Default theme
-│   ├── migrations/             ← Database migrations
-│   └── modules/                ← Sub-modules
-│       ├── contentbox-admin/   ← Admin interface (entry: cbadmin)
-│       ├── contentbox-api/     ← REST API (v1)
-│       ├── contentbox-ui/      ← Public-facing UI
-│       └── contentbox-deps/    ← Dependencies (cborm, etc.)
-├── modules_app/contentbox-custom/  ← Customization layer
-│   ├── _themes/                ← Custom user themes
-│   ├── _widgets/               ← Custom user widgets
-│   ├── _modules/               ← Custom user modules
-│   └── _content/               ← Custom content
-└── modules/                    ← Standalone ColdBox modules
+/                                 Host ColdBox application
+├── modules/contentbox/           ContentBox core module
+│   ├── ModuleConfig.cfc
+│   ├── models/                   Entities and services
+│   ├── widgets/                  Core widgets
+│   ├── themes/default/           Default theme
+│   ├── migrations/               cfmigrations schema migrations
+│   └── modules/
+│       ├── contentbox-admin/     Admin (entry point: cbadmin)
+│       ├── contentbox-api/       REST API (contentbox-api-v1)
+│       ├── contentbox-ui/        Public site
+│       └── contentbox-deps/      Dependencies
+└── modules_app/contentbox-custom/
+    ├── _content/                 Media and site content
+    ├── _modules/                 Your ContentBox modules
+    ├── _themes/                  Your themes
+    └── _widgets/                 Your widgets
 ```
 
-## Key Concepts
+Put your code in `modules_app/contentbox-custom/`. Do not edit core files.
 
-### Hybrid CMS
+## Setup
 
-ContentBox is both a **traditional CMS** and a **headless CMS**:
+There is no web installer. Set ContentBox up in one of these ways:
 
-- **Traditional**: Full admin UI, theme system, widget rendering, page/entry management
-- **Headless**: REST API (v1) with JWT authentication for decoupled frontends
+- `contentbox-cli`: `box contentbox install` builds a new site, `box contentbox setup` sets up an existing one.
+- Environment variables: set `CONTENTBOX_ADMIN_USERNAME`, `CONTENTBOX_ADMIN_EMAIL` and `CONTENTBOX_ADMIN_PASSWORD`. On start, if ContentBox is not set up yet, `SetupService` creates the administrator and default site.
 
-### Modular Design
-
-Everything in ContentBox is a module:
-
-- Core functionality is in `modules/contentbox/`
-- Admin, API, and UI are separate sub-modules
-- Custom code goes in `modules_app/contentbox-custom/`
-- Third-party modules go in `modules/`
-
-### ORM & Database
-
-- Uses **CFML ORM** (Hibernate) with `this.ormEnabled = true` in `Application.cfc`
-- Database migrations via **cfmigrations**
-- Entities extend `BaseEntity` with UUID primary keys
-- Soft deletes with `isDeleted` flag
-
-### Multi-Site Support
-
-- Multiple sites from a single installation
-- Domain-based site resolution
-- Site-specific content, themes, settings, menus
-
-### Security
-
-- **cbSecurity** for RBAC (Role-Based Access Control)
-- Database-driven security rules
-- BCrypt password hashing
-- Two-factor authentication (pluggable providers)
-- Rate limiting for brute-force protection
-- CSRF protection
-
-## Core Services
-
-| Service | DSL | Purpose |
-|---------|-----|---------|
-| `entryService` | `entryService@contentbox` | Blog entry CRUD |
-| `pageService` | `pageService@contentbox` | Page CRUD |
-| `contentService` | `contentService@contentbox` | Unified content service |
-| `authorService` | `authorService@contentbox` | Author management |
-| `categoryService` | `categoryService@contentbox` | Category CRUD |
-| `menuService` | `menuService@contentbox` | Menu management |
-| `settingService` | `settingService@contentbox` | Settings management |
-| `securityService` | `securityService@contentbox` | Authentication/authorization |
-| `widgetService` | `widgetService@contentbox` | Widget registry |
-| `themeService` | `themeService@contentbox` | Theme management |
-| `siteService` | `siteService@contentbox` | Multi-site management |
-| `mediaService` | `mediaService@contentbox` | Media management |
-| `contentStoreService` | `contentStoreService@contentbox` | Key-value content |
-| `twoFactorService` | `twoFactorService@contentbox` | 2FA management |
-| `cb` | `CBHelper@contentbox` | CBHelper for theme/UI |
-
-## CBHelper
-
-The `CBHelper@contentbox` is the primary API for theme and UI development:
-
-```boxlang
-property name="cb" inject="CBHelper@contentbox"
-
-// Site
-cb.site()           // Current site entity
-cb.siteURL()        // Site base URL
-cb.siteName()       // Site name
-
-// Content
-cb.getContent()     // Current content (entry/page)
-cb.entryURL( entry )
-cb.pageURL( page )
-cb.categoryURL( category )
-
-// Theme
-cb.getThemeSetting( "name" )
-
-// Widgets
-cb.widget( "WidgetName", { args } )
-
-// Rendering
-cb.renderCollection( template, collection )
-cb.renderView( view )
-
-// Menus
-cb.menu( "main" )
-
-// Media
-cb.mediaURL( media )
-cb.mediaURL( media, "thumbnail" )
-
-// RSS
-cb.rssURL()
-cb.rssCommentsURL()
-
-// Search
-cb.searchURL()
-cb.searchURL( "query" )
-
-// Subscriptions
-cb.subscribeURL()
-cb.unsubscribeURL()
-```
-
-## Interception Points
-
-### Core
-
-| Point | When |
-|-------|------|
-| `cb_onContentRendering` | Before content is rendered |
-| `cb_onContentStoreRendering` | Before ContentStore content is rendered |
-
-### Admin (cbadmin_*)
-
-Layout injection, content editor, content lifecycle, author management, dashboard, settings, and more. See the admin extension skill for the full list.
+`CONTENTBOX_AUTO_MIGRATE=true` runs the database migrations at startup (off by default). PostgreSQL needs a lowercase grammar for migrations: auto migrate picks it, and `contentbox install` writes `DB_GRAMMAR` for the CLI.
 
 ## Content Types
 
-| Type | Description |
-|------|-------------|
-| **Entries** | Blog posts with dates, categories, comments |
-| **Pages** | Static pages with hierarchical structure |
-| **ContentStore** | Key-value content blocks |
+| Type | Entity | Description |
+|------|--------|-------------|
+| Entry | `Entry` | Blog posts, with categories and comments |
+| Page | `Page` | Hierarchical pages |
+| ContentStore | `ContentStore` | Reusable content blocks looked up by slug |
 
-## Widgets
+ContentBox is multi-site: content, menus and site settings belong to a site.
 
-Widgets extend `BaseWidget` and implement `renderIt()`. They are discovered from:
-1. Active theme widgets (highest priority)
-2. Custom widgets (`_widgets/`)
-3. Core widgets
-4. Module widgets
+## Core Services
 
-## Themes
+Models are mapped under the `@contentbox` namespace.
 
-Themes define the visual presentation. Required files:
-- `Theme.bx` — metadata, settings, lifecycle callbacks
-- `layouts/blog.bx`, `layouts/pages.bx` — mandatory layouts
-- `views/index.bx`, `entry.bx`, `page.bx`, `archives.bx`, `error.bx` — mandatory views
+| Injection ID | Purpose |
+|--------------|---------|
+| `entryService@contentbox` | Blog entries |
+| `pageService@contentbox` | Pages |
+| `contentStoreService@contentbox` | ContentStore |
+| `contentService@contentbox` | All content types |
+| `categoryService@contentbox` | Categories |
+| `menuService@contentbox` | Menus |
+| `siteService@contentbox` | Sites |
+| `settingService@contentbox` | Settings |
+| `authorService@contentbox` | Users |
+| `securityService@contentbox` | Authentication |
+| `twoFactorService@contentbox` | Two-factor providers |
+| `mediaService@contentbox` | Media providers |
+| `widgetService@contentbox` | Widgets |
+| `themeService@contentbox` | Themes |
+| `moduleService@contentbox` | ContentBox modules |
+| `CBHelper@contentbox` | Theme and UI helper |
 
-## API
+## CBHelper
 
-REST API v1 at `/api/v1/` with JWT authentication:
-- Entries, Pages, Categories, Authors, Menus, Sites, Settings, ContentStore
-- CRUD operations with pagination, filtering, sorting
-- Memento-based JSON responses
+In themes it is available as `cb`. Elsewhere inject it.
 
-## Commands
+```boxlang
+property name="cb" inject="CBHelper@contentbox";
+
+cb.site()                       // Current site entity
+cb.siteName()
+cb.siteRoot()
+
+cb.getCurrentEntry()
+cb.getCurrentPage()
+
+cb.linkHome()
+cb.linkBlog()
+cb.linkEntry( entry )
+cb.linkPage( page )
+cb.linkCategory( category )
+cb.linkSearch()
+cb.linkRSS()
+
+cb.themeSetting( "name", "default" )
+cb.widget( "RecentEntries", {} )
+cb.menu( "main" )               // Menu slug
+cb.contentStore( "my-slug" )    // Rendered ContentStore content
+cb.quickView( "_header" )       // Theme view
+```
+
+## Extension Points
+
+### Widgets
+
+Widgets extend `contentbox.models.ui.BaseWidget` and implement `renderIt()`. Core widgets are in `modules/contentbox/widgets`. A plain widget name resolves to a custom widget first, then a theme widget, then a core widget. Use `name@module` for a module widget and `~name` for a theme widget.
+
+### Themes
+
+A theme is a folder with a `Theme.cfc` descriptor (or `<themeName>.cfc`), plus `layouts/`, `views/` and optional `widgets/` and `modules/`. Layouts, views and widgets are discovered by the `.cfm` and `.cfc` extensions. Use `modules/contentbox/themes/default` as the reference.
+
+### Modules
+
+A ContentBox module lives in `modules_app/contentbox-custom/_modules/<name>/` and needs a `ModuleConfig.cfc`. Activate it in the admin module manager.
+
+### Interception Points
+
+- Core: `cb_onContentRendering`, `cb_onContentStoreRendering`
+- Public site: `cbui_*`, for example `cbui_beforeHeadEnd`, `cbui_footer`, `cbui_onEntry`, `cbui_onPage`, `cbui_onCommentPost`
+- Admin: `cbadmin_*`, see the admin extension skill
+
+## Security
+
+- cbsecurity firewall plus `secured` annotations on admin handlers and actions
+- Role, permission group and per-user permissions
+- Optional two-factor authentication, login blocker, rate limiter and server side remember me tokens
+
+See the security and two-factor skills.
+
+## REST API
+
+The API is at `/cbapi/v1` and authenticates with JWT (`POST /cbapi/v1/login`). Set `JWT_SECRET`. Most content resources are nested under a site:
+
+```
+/cbapi/v1/sites/:site/entries
+/cbapi/v1/sites/:site/pages
+/cbapi/v1/sites/:site/contentStore
+/cbapi/v1/sites/:site/categories
+/cbapi/v1/sites/:site/menus
+/cbapi/v1/sites
+/cbapi/v1/authors
+```
+
+Some reads of entries, pages and content store are public and return only published, unexpired, unprotected content. See the headless API skill.
+
+## Development Commands (ContentBox repository)
 
 ```bash
-# Start local server
-box server start
-
-# Migrations
-box run-script contentbox:migrate:create name=YourMigration
+box run-script contentbox:install         # install dependencies
+box server start                          # server-boxlang-cfml@1.json, port 8589
+box run-script contentbox:migrate:create YourMigration
 box run-script contentbox:migrate
-box run-script contentbox:migrate:up
 box run-script contentbox:migrate:down
-box run-script contentbox:migrate:fresh
-
-# Format code
 box run-script format
 box run-script format:check
 
-# Frontend builds
 npm run dev
 npm run watch
 npm run prod
@@ -209,24 +169,18 @@ npm run build-dev
 npm run build-prod
 ```
 
-## Testing
+Tests run from `tests/runner.cfm` (web) and `tests/runner-api.cfm` (API). Base classes are `tests/resources/BaseTest.cfc` and `tests/resources/BaseApiTest.cfc`.
 
-- Web tests: `http://127.0.0.1:8589/tests/runner.cfm`
-- API tests: `http://127.0.0.1:8589/tests/runner-api.cfm`
-- Base classes: `tests/resources/BaseTest.cfc`, `tests/resources/BaseApiTest.cfc`
+## Best Practices
 
-## Engine Compatibility
+1. Keep custom code in `modules_app/contentbox-custom/`
+2. Extend through interception points, widgets, themes and modules
+3. Change the schema only through cfmigrations
+4. Declare a permission on every admin facing action
 
-ContentBox supports three engines:
-- **Lucee 5+**
-- **Adobe ColdFusion 2018+**
-- **BoxLang**
-
-Server configs: `server-lucee@*.json`, `server-adobe@*.json`, `server-boxlang@*.json`
-
-## Key References
+## References
 
 - Documentation: https://contentbox.ortusbooks.com/
 - Source: https://github.com/Ortus-Solutions/ContentBox
 - Community: https://community.ortussolutions.com/c/communities/contentbox/15
-- Bug Tracker: https://ortussolutions.atlassian.net/browse/CONTENTBOX
+- Issues: https://ortussolutions.atlassian.net/browse/CONTENTBOX

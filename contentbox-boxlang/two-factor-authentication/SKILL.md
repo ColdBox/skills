@@ -6,292 +6,225 @@ applyTo: "**/*.{bx,bxm,cfc,cfm,cfml}"
 
 # ContentBox Two-Factor Authentication (BoxLang)
 
-Implement and extend two-factor authentication (2FA) in ContentBox CMS using BoxLang. ContentBox provides a pluggable 2FA system with provider interfaces, trusted device support, and global enforcement.
+ContentBox 7 has a pluggable two-factor (2FA) system with trusted devices and global enforcement. It ships one provider: **email** (`name = "email"`).
 
-## 2FA Architecture
+## Components
 
-The 2FA system lives at `modules/contentbox/models/security/twofactor/`:
+| Component | Location |
+|-----------|----------|
+| `ITwoFactorProvider.cfc` | `modules/contentbox/models/security/twofactor/` |
+| `BaseTwoFactorProvider.cfc` | same folder |
+| `TwoFactorService.cfc` | same folder |
+| Email provider | `contentbox-admin/modules/contentbox-security/modules/contentbox-email-twofactor/` |
+| Login and enrollment screens | `contentbox-admin/modules/contentbox-security/` |
 
-| Component | File | Purpose |
-|-----------|------|---------|
-| **Interface** | `ITwoFactorProvider.cfc` | Contract all 2FA providers must implement |
-| **Base Class** | `BaseTwoFactorProvider.cfc` | Base class with injected services |
-| **Service** | `TwoFactorService.cfc` | Provider registry and orchestration |
-
-### TwoFactorService
-
-The central service manages 2FA providers and settings:
+## TwoFactorService
 
 ```boxlang
-property name="twoFactorService" inject="twoFactorService@contentbox"
+property name="twoFactorService" inject="twoFactorService@contentbox";
 
-// Provider management
-twoFactorService.registerProvider( provider )
-twoFactorService.unRegisterProvider( name )
-twoFactorService.getRegisteredProviders()
-twoFactorService.getRegisteredProvidersWithDisplayNames()
-twoFactorService.getProvider( name )
+twoFactorService.registerProvider( provider );
+twoFactorService.unRegisterProvider( "name" );
+twoFactorService.hasProvider( "name" );
+twoFactorService.getProvider( "name" );
+twoFactorService.getRegisteredProviders();      // names
+twoFactorService.getRegisteredProvidersMap();   // [ { name, displayName } ]
 
-// Settings
-twoFactorService.isForceTwoFactorAuth()
-twoFactorService.getDefaultProvider()
-twoFactorService.getDefaultProviderObject()
-twoFactorService.getTrustedDeviceTimespan()
+twoFactorService.isForceTwoFactorAuth();
+twoFactorService.getDefaultProvider();
+twoFactorService.getDefaultProviderObject();
+twoFactorService.getTrustedDeviceTimespan();    // days
+
+twoFactorService.canChallenge( author );        // should this login be challenged?
+twoFactorService.sendChallenge( author );
+twoFactorService.verifyChallenge( code, author );
+twoFactorService.setTrustedDevice( author.getAuthorID() );
+twoFactorService.isTrustedDevice( author.getAuthorID() );
 ```
 
-### 2FA Settings
+## Settings
 
-Stored in the `cb_setting` table:
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `cb_security_2factorAuth_force` | `false` | Every user must enroll |
+| `cb_security_2factorAuth_provider` | `email` | Provider used for all users |
+| `cb_security_2factorAuth_trusted_days` | `30` | Trusted device lifetime, `0` disables |
 
-| Setting Key | Description |
-|-------------|-------------|
-| `cb_security_2factorAuth_force` | Force global 2FA enrollment (true/false) |
-| `cb_security_2factorAuth_provider` | Default provider name |
-| `cb_security_2factorAuth_trusted_days` | Trusted device cookie duration (days) |
+Changing the provider from the admin settings un-enrolls all users (`UnenrollTwoFactorOnProviderChange`), so they enroll again with the new one.
 
-### Trusted Device Cookie
+## Author Data
+
+The only 2FA property on `Author` is the enrollment flag:
 
 ```boxlang
-variables.TRUSTED_DEVICE_COOKIE = "contentbox_2factor_device"
+author.getIs2FactorAuth();
+author.setIs2FactorAuth( true );
 ```
 
-When `allowTrustedDevice()` returns `true`, a cookie is set. If the user logs in from the same device within the trusted timespan, 2FA validation is skipped.
+Keep provider specific data in author preferences (`getPreference()`, `setPreference()`).
 
-## ITwoFactorProvider Interface
+## Flows
 
-All 2FA providers must implement this interface:
+**Login:** password check, then (if the user is enrolled, or 2FA is forced) `sendChallenge()`, the verification screen, `verifyChallenge()`, `finalize()`, and only then is the login persisted.
 
-```boxlang
-interface {
+**Enrollment:** the setup form posts fields named `preference.<key>`, which are saved as the author's preferences. A challenge is sent and, once verified, `is2FactorAuth` is set. Note that enrollment replaces the author's preferences with the submitted ones.
 
-	/**
-	 * Get the internal name of a provider, used for registration, internal naming and more.
-	 */
-	function getName()
+**Forced enrollment:** `CheckForForceTwoFactorEnrollment` sends signed in users who are not enrolled to `cbadmin/security/twofactorEnrollment/forceEnrollment`.
 
-	/**
-	 * Get the display name for the provider. Used in all UI screens.
-	 */
-	function getDisplayName()
+**Trusted devices:** when the provider's `allowTrustedDevice()` is true and the user ticks "trust this device", a random token is stored server side (hashed) and in a cookie. It is replaced on each use.
 
-	/**
-	 * Returns HTML to display to the user for required two-factor fields.
-	 */
-	function getAuthorSetupForm( required author )
+## Provider Contract
 
-	/**
-	 * Get the display help for the provider. Used in the UI setup screens for the author.
-	 */
-	function getAuthorSetupHelp( required author )
+| Method | Returns |
+|--------|---------|
+| `getName()` | Internal unique name |
+| `getDisplayName()` | UI label |
+| `getAuthorSetupForm( author )` | HTML for setup fields, may be empty |
+| `getAuthorSetupHelp( author )` | Setup help text |
+| `getVerificationHelp()` | Verification screen help |
+| `boolean allowTrustedDevice()` | Allow trusted devices |
+| `struct sendChallenge( author )` | `{ error : boolean, messages : string }` |
+| `struct verifyChallenge( code, author )` | `{ error : boolean, messages : string }` |
+| `finalize( code, author )` | Cleanup after success |
 
-	/**
-	 * Get the verification help for the provider. Used in the UI verification screen.
-	 */
-	function getVerificationHelp()
+`BaseTwoFactorProvider` injects `log`, `settingService`, `securityService`, `siteService`, `renderer` and `CBHelper`, and adds `getAllSettings()`, `getDefaultSite()` and `discoverSite()`.
 
-	/**
-	 * If true, ContentBox will set a tracking cookie for the user's browser.
-	 * If the user logs in from the same device within the trusted timespan,
-	 * no two-factor authentication validation will occur.
-	 */
-	boolean function allowTrustedDevice()
+## Custom Provider
 
-	/**
-	 * Send a challenge via the 2 factor auth implementation.
-	 *
-	 * @author The author to challenge
-	 * @return struct:{ error:boolean, messages=string }
-	 */
-	struct function sendChallenge( required author )
-
-	/**
-	 * Verify a challenge for the specific user.
-	 *
-	 * @code   The verification code
-	 * @author The author to verify challenge
-	 * @return struct:{ error:boolean, messages:string }
-	 */
-	struct function verifyChallenge( required string code, required author )
-
-	/**
-	 * Called once a two factor challenge is accepted and valid.
-	 * The user has completed validation and will be logged in.
-	 *
-	 * @code   The verification code
-	 * @author The author to verify challenge
-	 */
-	function finalize( required string code, required author )
-
-}
-```
-
-## Creating a Custom 2FA Provider
-
-### Base Provider
-
-Extend `BaseTwoFactorProvider` for auto-injected services:
+`SMSClient@mymodule` below stands for your own delivery model.
 
 ```boxlang
-// models/security/MyTOTPProvider.bx
+// modules_app/contentbox-custom/_modules/mymodule/models/SMSTwoFactorProvider.cfc
 component
 	extends="contentbox.models.security.twofactor.BaseTwoFactorProvider"
-	singleton
 	implements="contentbox.models.security.twofactor.ITwoFactorProvider"
+	singleton
+	threadsafe
 {
 
-	function init(){
-		return this
-	}
+	property name="cache" inject="cachebox:template";
+	property name="smsClient" inject="SMSClient@mymodule";
 
 	function getName(){
-		return "mytotp"
+		return "sms";
 	}
 
 	function getDisplayName(){
-		return "My TOTP Authenticator"
+		return "Text Message";
 	}
 
 	function getAuthorSetupForm( required author ){
-		return "
-			<div class='form-group'>
-				<label>Secret Key</label>
-				<input type='text' name='totp_secret' class='form-control'
-					value='#{author.getTwoFactorSecret() ?: ''}#'>
-			</div>
-		"
+		var phone = encodeForHTMLAttribute( arguments.author.getPreference( "phone", "" ) );
+		return "<label for='phone'>Mobile number</label>
+			<input class='form-control' id='phone' name='preference.phone' value='#phone#'>";
 	}
 
 	function getAuthorSetupHelp( required author ){
-		return "<p>Scan the QR code with your authenticator app.</p>"
+		return "Enter the mobile number that will receive your codes.";
 	}
 
 	function getVerificationHelp(){
-		return "<p>Enter the 6-digit code from your authenticator app.</p>"
+		return "Enter the code we sent to your phone.";
 	}
 
 	boolean function allowTrustedDevice(){
-		return true
+		return true;
 	}
 
 	struct function sendChallenge( required author ){
-		// Send the challenge (e.g., generate TOTP, send SMS, etc.)
-		return { error : false, messages : "Challenge sent successfully." }
+		var code = uCase( variables.securityService.generateSecureToken( 6 ) );
+
+		// Store a hash, with an expiry and an attempt counter
+		store( arguments.author, {
+			"hash"     : hash( code, "SHA-256" ),
+			"attempts" : 0,
+			"expires"  : dateAdd( "n", 5, now() )
+		} );
+
+		try {
+			variables.smsClient.send( arguments.author.getPreference( "phone", "" ), "Your code: #code#" );
+		} catch( any e ){
+			variables.log.error( "Could not send 2FA code: #e.message#", e );
+			return { error : true, messages : "We could not send your code." };
+		}
+
+		return { error : false, messages : "Code sent." };
 	}
 
 	struct function verifyChallenge( required string code, required author ){
-		// Verify the code
-		isValid = verifyTOTP( arguments.code, arguments.author.getTwoFactorSecret() )
+		var key       = cacheKey( arguments.author );
+		var challenge = variables.cache.get( key );
 
-		if( isValid ){
-			return { error : false, messages : "Code verified." }
-		} else {
-			return { error : true, messages : "Invalid code. Please try again." }
+		if( !isNull( challenge ) && dateCompare( now(), challenge.expires ) < 0 ){
+			if( challenge.hash == hash( uCase( trim( arguments.code ) ), "SHA-256" ) ){
+				return { error : false, messages : "Code verified." };
+			}
+			// Limit guesses
+			challenge.attempts++;
+			if( challenge.attempts >= 5 ){
+				variables.cache.clear( key );
+			} else {
+				store( arguments.author, challenge );
+			}
 		}
+
+		return { error : true, messages : "Invalid code, please try again." };
 	}
 
 	function finalize( required string code, required author ){
-		// Called after successful validation
-		log.info( "2FA finalized for author: #{author.getUsername()}#" )
+		// A code works once
+		variables.cache.clear( cacheKey( arguments.author ) );
 	}
 
-	// Private helper
-	function verifyTOTP( required string code, required string secret ){
-		// TOTP verification logic
-		return true
+	private string function cacheKey( required author ){
+		return "sms-twofactor-#arguments.author.getAuthorID()#";
+	}
+
+	private function store( required author, required struct challenge ){
+		variables.cache.set( cacheKey( arguments.author ), arguments.challenge, 5, 5 );
 	}
 
 }
 ```
 
-## Registering a 2FA Provider
-
-Register your provider in your module's `onLoad()`:
+## Registering a Provider
 
 ```boxlang
-function onLoad(){
-	twoFactorService = wirebox.getInstance( "twoFactorService@contentbox" )
-	twoFactorService.registerProvider(
-		wirebox.getInstance( "MyTOTPProvider@mymodule" )
-	)
+// modules_app/contentbox-custom/_modules/mymodule/ModuleConfig.cfc
+component {
+
+	this.modelNamespace = "mymodule";
+
+	function configure(){
+	}
+
+	function onLoad(){
+		wirebox.getInstance( "twoFactorService@contentbox" )
+			.registerProvider( wirebox.getInstance( "SMSTwoFactorProvider@mymodule" ) );
+	}
+
+	function onUnload(){
+		wirebox.getInstance( "twoFactorService@contentbox" ).unRegisterProvider( "sms" );
+	}
+
 }
 ```
 
-## 2FA Enforcement
+Then select the provider in the admin login options settings. Switch back to another provider **before** deactivating your module, so the setting never names a missing provider.
 
-### Global Enforcement
+## Interception Points
 
-The `CheckForForceTwoFactorEnrollment` interceptor enforces 2FA globally:
-
-- Runs on `preProcess` for admin requests
-- Excludes security module events (login, logout, password reset)
-- Redirects unenrolled users to `cbadmin/security/twofactorEnrollment/forceEnrollment`
-
-### Provider Change Handling
-
-The `UnenrollTwoFactorOnProviderChange` interceptor handles provider changes:
-
-- When the default 2FA provider is changed in settings
-- Unenrolls all users from 2FA (they must re-enroll with the new provider)
-
-## Author 2FA Properties
-
-The `Author` entity stores 2FA-related data:
-
-```boxlang
-// Author entity 2FA properties
-property name="twoFactorEnabled" ormtype="boolean" default="false"
-property name="twoFactorSecret" ormtype="string" length="500"
-property name="twoFactorProvider" ormtype="string" length="100"
-```
-
-## Checking 2FA Status
-
-```boxlang
-property name="authorService" inject="authorService@contentbox"
-property name="twoFactorService" inject="twoFactorService@contentbox"
-
-// Check if global 2FA is forced
-if( twoFactorService.isForceTwoFactorAuth() ){
-	// All users must enroll
-}
-
-// Check if a specific author has 2FA enabled
-if( author.getTwoFactorEnabled() ){
-	// Author has 2FA enabled
-}
-
-// Get the default provider
-provider = twoFactorService.getDefaultProviderObject()
-```
-
-## Built-in 2FA Providers
-
-ContentBox ships with these providers:
-
-| Provider | Description |
-|----------|-------------|
-| **TOTP** | Time-based One-Time Password (RFC 6238) — works with Google Authenticator, Authy, etc. |
+| Point | When |
+|-------|------|
+| `cbadmin_beforeTwoFactorForm`, `cbadmin_afterTwoFactorForm` | Verification screen HTML |
+| `cbadmin_onValidTwoFactor`, `cbadmin_onInvalidTwoFactor` | Result, data `{ author }` |
+| `cbadmin_onAuthorTwoFactorOptions` | Extra HTML on the enrollment forms |
+| `cbadmin_onTwoFactorSettingsPanel` | Extra HTML in the login options settings |
 
 ## Best Practices
 
-1. **Implement `ITwoFactorProvider`** — all methods are required
-2. **Extend `BaseTwoFactorProvider`** — provides DI for `log`, `settingService`, `securityService`, `siteService`, `renderer`, `CBHelper`
-3. **Return proper structs** — `sendChallenge()` and `verifyChallenge()` must return `{ error, messages }`
-4. **Use `singleton` scope** — providers are instantiated once
-5. **Register in `onLoad()`** — register providers after module configuration
-6. **Support trusted devices** — implement `allowTrustedDevice()` for better UX
-7. **Store secrets securely** — use encryption for sensitive data
-8. **Provide clear help text** — `getAuthorSetupHelp()` and `getVerificationHelp()` guide users
-9. **Handle errors gracefully** — return meaningful error messages
-10. **Test enrollment flow** — verify the full enrollment and verification cycle
-
-## Engine Compatibility
-
-This skill targets **BoxLang** engine. For CFML-specific syntax (Lucee 5+, Adobe ColdFusion 2018+), see the CFML variant of this skill.
-
-Key BoxLang advantages:
-- Cleaner script syntax without `<cfcomponent>` / `<cffunction>` tags
-- No parentheses needed for zero-argument function calls
-- `#{...}#` for inline expression output in `.bx` templates
-- Modern syntax: `?:` null coalescing, `?.` safe navigation
-- Native support for modern data structures
+1. Expire codes quickly, limit attempts, and make them single use
+2. Store only hashes of codes
+3. Escape any author value you put into setup HTML
+4. Return errors in the result struct and log details, not codes
+5. Test enrollment, login, resend, trusted device and forced enrollment

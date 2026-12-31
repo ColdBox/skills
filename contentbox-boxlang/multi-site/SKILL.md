@@ -1,232 +1,161 @@
 ---
 name: contentbox-boxlang-multi-site
-description: "Use this skill when implementing or maintaining ContentBox multi-site setups, including domain/site resolution, site-specific content and themes, settings isolation, menu behavior, and operational best practices."
+description: "Use this skill when setting up or coding against ContentBox multi-site: the Site entity, how the current site is resolved, per site content, themes, settings and menus, and creating sites."
 applyTo: "**/*.{bx,bxm,cfc,cfm,cfml}"
 ---
 
 # ContentBox Multi-Site Management (BoxLang)
 
-Build and manage multi-site installations in ContentBox CMS using BoxLang. ContentBox supports running multiple sites from a single installation with shared or isolated content, themes, and settings.
+One installation serves many sites. Entries, pages, content store items, categories, menus, content
+templates and site settings belong to a site. Authors and global settings are shared.
 
-## Multi-Site Architecture
+## Site Entity
 
-### Site Entity
+`modules/contentbox/models/system/Site.cfc`, service `siteService@contentbox`.
 
-The `Site` entity (`models/system/Site.cfc`) represents a single site:
+| Property | Notes |
+|----------|-------|
+| `siteID`, `slug`, `name` | `slug` is unique. The site with slug `default` is the fallback |
+| `domain` | Used to build site URLs |
+| `domainRegex` | Matched against the incoming full URL |
+| `domainAliases` | Array of `{ domain, domainRegex }` (stored as JSON) |
+| `activeTheme`, `mediaDisk` | Per site theme and cbfs disk |
+| `homepage` | Page slug, or `cbBlog` |
+| `isBlogEnabled`, `isSitemapEnabled`, `isSSL`, `isActive`, `adminBar`, `poweredByHeader` | Flags |
+| `tagline`, `description`, `keywords` | Metadata |
 
-```boxlang
-property name="siteService" inject="siteService@contentbox"
+```js
+property name="siteService" inject="siteService@contentbox";
 
-// Site properties
-site.getSiteID()
-site.getSlug()              // Unique site identifier
-site.getName()
-site.getDescription()
-site.getDomain()            // Primary domain
-site.getSiteURL()           // Full site URL
-site.getIsActive()
-site.getCreatedDate()
-site.getModifiedDate()
+siteService.getAll( sortOrder : "name asc" );
+siteService.getAllFlat( isActive : true );
+siteService.getBySlugOrFail( "default" );
+siteService.getOrFail( siteID );
+siteService.getDefaultSite();
+siteService.getCurrentWorkingSite();   // admin
+siteService.discoverSite();            // current request
 ```
 
-### SiteService
+## How the Current Site Is Resolved
 
-```boxlang
-property name="siteService" inject="siteService@contentbox"
+`discoverSite()` checks, in order:
 
-// Site CRUD
-siteService.getAll()                    // Get all sites
-siteService.findBySlug( slug )          // Find site by slug
-siteService.findByDomain( domain )      // Find site by domain
-siteService.getCurrentSite()            // Get current site from request
-siteService.save( site )                // Save site
-siteService.delete( site )              // Delete site
+1. Admin requests: the site selected in the admin
+2. `rc.siteID` or the `x-contentbox-site` header (a site ID)
+3. `rc.siteSlug`
+4. `domainRegex` of each active site and its aliases against the full URL
+5. The `default` site
 
-// Site resolution
-siteService.resolveSiteByDomain()       // Auto-resolve from request domain
-siteService.setCurrentSite( site )      // Set current working site
+Steps 2 to 4 only match active sites. Write anchored, escaped regexes such as
+`^https?://blog\.example\.com(:\d+)?(/|$)` so one domain cannot match another.
+
+```js
+property name="cb" inject="CBHelper@contentbox";
+
+var site = cb.site();          // current site
+var other = cb.site( siteID ); // a specific site by ID
+cb.siteName();
+cb.siteRoot();
+cb.siteBaseURL();
 ```
 
-## Site Resolution
+In widgets use `getSite()`, which returns the admin's working site inside the admin and the visited
+site elsewhere.
 
-ContentBox resolves the current site based on:
+Behind a proxy, `getSiteRoot()` honors `x-forwarded-host` and `x-forwarded-port`, so make sure your
+proxy sets or strips them itself.
 
-1. **Domain matching** — matches request domain to site's `domain` field
-2. **Default site** — falls back to the default site if no match
-3. **Admin context** — in admin, uses the currently selected working site
+## Site Scoped Content
 
-### Current Site in Handlers
+```js
+property name="entryService" inject="entryService@contentbox";
+property name="pageService" inject="pageService@contentbox";
+property name="menuService" inject="menuService@contentbox";
 
-```boxlang
-// In any handler or service
-property name="cb" inject="CBHelper@contentbox"
+var results = entryService.findPublishedContent( siteID : site.getSiteID(), max : 10 );
+var page    = pageService.findBySlug( slug : "about", siteID : site.getSiteID() );
+var menu    = menuService.findBySlug( slug : "main", siteID : site.getSiteID() );
+cb.menu( "main" ); // renders the current site's menu
 
-// Get current site
-site = cb.site()
-siteId = site.getSiteID()
-siteSlug = site.getSlug()
-siteURL = site.getSiteURL()
+var entry = entryService.new( { title : "Hello", slug : "hello" } );
+entry.setSite( site ); // set the relationship, not a siteID value
 ```
 
-### Current Site in Widgets
+Slugs are unique per site, so always pass `siteID` when looking content up by slug.
 
-Widgets use `getSite()` from `BaseWidget`:
+## Settings
 
-```boxlang
-function renderIt(){
-	site = getSite()
-	siteId = site.getSiteID()
+Global settings apply to every site. Site settings (comment options, the `cb_html_*` snippets and
+theme settings) are stored per site.
 
-	// Query content for this site
-	entries = entryService.findPublishedContent( siteID : siteId )
-}
+```js
+cb.setting( "cb_site_blog_entrypoint" );         // global
+cb.siteSetting( "cb_comments_enabled" );         // current site, during a UI request
+cb.themeSetting( "headerColor", "blue" );        // theme setting of the current site
+
+settingService.getSetting( "cb_site_email" );
+settingService.getSiteSetting( "default", "cb_comments_enabled", "true" );
+
+// Update settings that already exist for a site; flushes the cache
+settingService.bulkSave( { "cb_comments_enabled" : "false" }, site );
 ```
 
-## Site-Specific Settings
+Global values can be overridden in `config/modules/contentbox.cfc` (`settings.global`) or with
+`contentbox_<settingName>` environment variables. Per site overrides from config or the environment
+are not applied, so change site settings in the admin or with `bulkSave()`.
 
-Each site can have its own settings overrides:
+## Themes
 
-```boxlang
-// In core ModuleConfig.bx
-settings = {
-	"global" : {
-		// Global settings applied to all sites
-	},
-	"sites" : {
-		// Site-specific overrides by slug
-		"mysite" : {
-			"cb_site_title" : "My Custom Site Title",
-			"cb_site_tagline" : "My Tagline"
-		},
-		"othersite" : {
-			"cb_site_title" : "Other Site Title"
-		}
-	}
-}
+```js
+property name="themeService" inject="themeService@contentbox";
+
+themeService.getThemes();                // registry of available themes
+themeService.getActiveTheme();           // admin working site
+themeService.activateTheme( "default" ); // admin working site
+
+// Any site
+site.setActiveTheme( "default" );
+siteService.save( site );
 ```
 
-### SettingService for Sites
+## Creating a Site
 
-```boxlang
-property name="settingService" inject="settingService@contentbox"
+In the admin, use **Sites** (`cbadmin/sites`, needs `SITES_ADMIN`), then switch the working site with
+the admin's site selector. In code, supply the required fields and validate first:
 
-// Get setting (resolves site-specific override)
-title = settingService.getSetting( "cb_site_title" )
-
-// Get setting for specific site
-title = settingService.getSetting( "cb_site_title", siteId : siteId )
+```js
+var site = siteService.new( {
+	name        : "Docs",
+	slug        : "docs",
+	domain      : "docs.example.com",
+	domainRegex : "^https?://docs\.example\.com(:\d+)?(/|$)",
+	activeTheme : "default",
+	homepage    : "cbBlog"
+} );
+validateOrFail( site ); // in a handler
+siteService.save( site );
 ```
 
-## Site-Specific Content
+`save()` creates the default site settings, starts the theme and creates the site media folder. A new
+site has no content.
 
-All content (entries, pages, categories, menus) is associated with a site:
+Over the API: `/cbapi/v1/sites` (`SITES_ADMIN`). The slug cannot be changed through an API update.
 
-```boxlang
-// Create entry for specific site
-entry = entryService.new( {
-	title  : "My Entry",
-	siteID : siteId
-} )
-entryService.save( entry )
+## Removing a Site
 
-// Query entries for specific site
-entries = entryService.findPublishedContent(
-	siteID    : siteId,
-	max       : 10,
-	sortOrder : "publishedDate DESC"
-)
+`siteService.delete( site )` removes the site **and its content, categories, menus and settings**.
+Export it first (Sites screen, needs `TOOLS_EXPORT`) and never delete the `default` site. To take a
+site offline instead, set `isActive` to false.
 
-// Query pages for specific site
-pages = pageService.findAllWhere( { siteID : siteId } )
-```
+## Events
 
-## Site-Specific Themes
-
-Each site can have its own active theme:
-
-```boxlang
-property name="themeService" inject="themeService@contentbox"
-
-// Get active theme for current site
-theme = themeService.getActiveTheme()
-
-// Get theme for specific site
-theme = themeService.getActiveTheme( siteId )
-
-// Switch theme for a site
-themeService.setActiveTheme( themeName, siteId )
-```
-
-## Site-Specific Menus
-
-Menus are scoped to sites:
-
-```boxlang
-property name="menuService" inject="menuService@contentbox"
-
-// Get menus for current site
-menus = menuService.findAllWhere( { siteID : siteId } )
-
-// Find menu by slug for specific site
-menu = menuService.findBySlug( slug : "main", siteId : siteId )
-
-// Render menu (automatically uses current site)
-cb.menu( "main" )
-```
-
-## Creating a New Site
-
-### Via Admin
-
-1. Navigate to **Sites** in the admin
-2. Click **Create Site**
-3. Fill in: Name, Slug, Domain, Description
-4. Configure site-specific settings
-5. Activate the site
-
-### Via Code
-
-```boxlang
-property name="siteService" inject="siteService@contentbox"
-
-site = siteService.new( {
-	name        : "My New Site",
-	slug        : "mynewsite",
-	domain      : "mynewsite.example.com",
-	description : "A new site",
-	isActive    : true
-} )
-siteService.save( site )
-```
-
-## Multi-Site Routing
-
-ContentBox resolves routes based on the current site:
-
-- **Domain-based routing** — each domain maps to a site
-- **Shared routes** — routes are shared across sites, content is filtered by site
-- **Site-specific URLs** — URLs include site context when needed
+Announced by the admin Sites screen: `cbadmin_preSiteSave` (`site`, `siteID`), `cbadmin_postSiteSave`
+(`site`), `cbadmin_preSiteRemove` (`site`), `cbadmin_postSiteRemove` (`siteID`).
 
 ## Best Practices
 
-1. **Always use `siteID`** in content queries for multi-site installations
-2. **Use `cb.site()`** for getting the current site context
-3. **Use `getSite()`** in widgets for site-aware rendering
-4. **Scope menus and themes** to specific sites
-5. **Use site-specific settings** for per-site configuration
-6. **Test with multiple sites** — verify content isolation
-7. **Use domain resolution** — configure domains for each site
-8. **Handle missing sites** — gracefully handle unresolved sites
-9. **Use `provider:` injection** for siteService to avoid circular deps
-10. **Document site requirements** — note which features are site-scoped
-
-## Engine Compatibility
-
-This skill targets **BoxLang** engine. For CFML-specific syntax (Lucee 5+, Adobe ColdFusion 2018+), see the CFML variant of this skill.
-
-Key BoxLang advantages:
-- Cleaner script syntax without `<cfcomponent>` / `<cffunction>` tags
-- No parentheses needed for zero-argument function calls
-- `#{...}#` for inline expression output in `.bx` templates
-- Modern syntax: `?:` null coalescing, `?.` safe navigation
-- Native support for modern data structures
+1. Pass `siteID` in every content query
+2. Use `cb.site()` or `getSite()`, never a hard coded site ID
+3. Keep domain regexes specific and test each domain and alias
+4. Give a site its own media disk when teams must not share files
+5. Test with at least two sites before shipping a theme, widget or module
