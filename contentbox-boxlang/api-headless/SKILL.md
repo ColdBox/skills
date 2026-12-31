@@ -1,333 +1,195 @@
 ---
 name: contentbox-boxlang-api-headless
-description: "Use this skill when implementing headless ContentBox APIs, including REST endpoint design, JWT authentication flows, content CRUD, custom API handlers, and integration patterns for decoupled frontends."
+description: "Use this skill when using ContentBox headless: the /cbapi/v1 REST API, JWT authentication, public versus protected reads, content writes, permissions, and adding your own API endpoints."
 applyTo: "**/*.{bx,bxm,cfc,cfm,cfml}"
 ---
 
-# ContentBox API & Headless Development (BoxLang)
+# ContentBox API and Headless Development (BoxLang)
 
-Build headless and REST API integrations with ContentBox CMS using BoxLang. ContentBox provides a full REST API (v1) for managing all content types, enabling headless CMS architectures.
+ContentBox 7 ships a REST API at `/cbapi/v1`, secured with JWT through cbsecurity. The code is in
+`modules/contentbox/modules/contentbox-api/modules/contentbox-api-v1/` (routes in `config/Router.cfc`).
+Without URL rewrites, prefix URLs with `/index.cfm`.
 
-## API Architecture
+## Configuration
 
-The API module lives at `modules/contentbox/modules/contentbox-api/` with a nested v1 module at `modules/contentbox/modules/contentbox-api/modules/contentbox-api-v1/`.
-
-### API v1 Handlers
-
-| Handler | Resource | Description |
-|---------|----------|-------------|
-| `auth.bx` | Authentication | JWT token generation and validation |
-| `authors.bx` | Authors | Author CRUD operations |
-| `categories.bx` | Categories | Category CRUD operations |
-| `comments.bx` | Comments | Comment management |
-| `contentStore.bx` | ContentStore | Key-value content blocks |
-| `contentTemplates.bx` | Templates | Content template management |
-| `entries.bx` | Entries | Blog entry CRUD operations |
-| `menus.bx` | Menus | Menu management |
-| `pages.bx` | Pages | Page CRUD operations |
-| `relocations.bx` | Relocations | URL redirect management |
-| `settings.bx` | Settings | Global settings API |
-| `siteSettings.bx` | Site Settings | Site-specific settings |
-| `sites.bx` | Sites | Multi-site management |
-| `versions.bx` | Versions | Content versioning |
-| `echo.bx` | Health Check | API health check / echo |
-
-### Base Handler Pattern
-
-API handlers extend `BaseHandler` (which extends `cborm.models.resources.BaseHandler`):
-
-```boxlang
-// handlers/api/v1/MyResource.bx
-component extends="contentbox.modules.contentbox-api.modules.contentbox-api-v1.handlers.baseHandler" singleton {
-
-	// Inject the virtual entity service
-	property name="ormService" inject="MyEntityService@contentbox"
-
-	// Entity name (singular)
-	variables.entity = "MyEntity"
-
-	// Default sort order
-	variables.sortOrder = "createdDate DESC"
-
-	// Use native getOrFail() or getByIdOrSlugOrFail()
-	variables.useGetOrFail = true
-
-}
-```
-
-This automatically provides: `index`, `create`, `show`, `update`, `delete` methods.
+- Set the `JWT_SECRET` environment variable. Without it a secret is generated, so tokens do not
+  survive restarts and are not shared between servers.
+- Access tokens last 60 minutes, refresh tokens 7 days (`jwt` block in `config/modules/cbsecurity.cfc`).
 
 ## Authentication
 
-### JWT Authentication
+| Method and URL | Purpose |
+|----------------|---------|
+| `POST /cbapi/v1/login` | `username`, `password`. Returns `data.tokens` and `data.author` |
+| `POST /cbapi/v1/logout` | Invalidate the current token |
+| `POST /cbapi/v1/refreshToken` | New tokens, send the refresh token in `x-refresh-token` |
+| `GET /cbapi/v1/whoami` | The authenticated author |
 
-The API uses JWT tokens for authentication:
+Send the access token as `Authorization: Bearer <token>` (or in the `x-auth-token` header).
 
-```
-POST /api/v1/auth
-Body: { "username": "admin", "password": "secret" }
+Failed logins count toward the same login blocker as the admin, and a locked out login gets `429`.
+An author flagged to reset their password must do so in the admin before using the API.
 
-Response: { "token": "eyJhbGciOiJIUzI1NiIs...", "expires": 3600 }
-```
-
-### Using Tokens
-
-Include the token in the `Authorization` header:
-
-```
-Authorization: Bearer eyJhbGciOiJIUzI1NiIs...
-```
-
-## API Endpoints
-
-### Entries
-
-```
-GET    /api/v1/entries              → List entries (paginated)
-GET    /api/v1/entries/:id          → Get single entry
-POST   /api/v1/entries              → Create entry
-PUT    /api/v1/entries/:id          → Update entry
-DELETE /api/v1/entries/:id          → Delete entry
+```js
+const login = await fetch( "/cbapi/v1/login", {
+	method : "POST",
+	headers : { "Content-Type" : "application/json" },
+	body : JSON.stringify( { username, password } )
+} );
+const { data } = await login.json();
+const headers = { Authorization : `Bearer ${data.tokens.access_token}` };
 ```
 
-#### Query Parameters
+## Endpoints
 
-| Parameter | Description |
-|-----------|-------------|
-| `page` | Page number (default: 1) |
-| `maxRows` | Results per page |
-| `sortOrder` | Sort field and direction |
-| `isDeleted` | Include soft-deleted entries |
-| `includes` | Related entities to include |
-| `excludes` | Fields to exclude from response |
+`:site` and `:id` accept an ID or a slug unless noted.
 
-### Pages
+| URL (under `/cbapi/v1`) | Permission for writes |
+|-------------------------|-----------------------|
+| `/sites/:site/entries` | `ENTRIES_ADMIN` or `ENTRIES_EDITOR`; delete `ENTRIES_ADMIN` |
+| `/sites/:site/pages` | `PAGES_ADMIN` or `PAGES_EDITOR`; delete `PAGES_ADMIN` |
+| `/sites/:site/contentStore` | `CONTENTSTORE_ADMIN` or `CONTENTSTORE_EDITOR`; delete `CONTENTSTORE_ADMIN` |
+| `/sites/:site/categories` | `CATEGORIES_ADMIN` |
+| `/sites/:site/entries/:contentIdOrSlug/comments` (also under `pages`) | Any token to create; `COMMENTS_ADMIN` to update or delete |
+| `/sites/:site/entries/:contentIdOrSlug/versions` (also `pages`, `contentStore`) | Content admin or editor to read; `VERSIONS_DELETE` to delete |
+| `/sites/:site/menus` | `MENUS_ADMIN` (reads too) |
+| `/sites/:site/relocations` | `PAGES_ADMIN` or `PAGES_EDITOR` (reads too) |
+| `/content-templates` | `PAGES_ADMIN` |
+| `/authors` | `AUTHOR_ADMIN` (reads too) |
+| `/sites`, `/sites/:slug/settings` | `SITES_ADMIN` (reads too; settings take the slug only) |
+| `/settings` | Read only, `SYSTEM_RAW_SETTINGS`; secret settings are left out |
 
-```
-GET    /api/v1/pages                → List pages
-GET    /api/v1/pages/:id            → Get single page (by ID or slug)
-POST   /api/v1/pages                → Create page
-PUT    /api/v1/pages/:id            → Update page
-DELETE /api/v1/pages/:id            → Delete page
-```
+Resources follow ColdBox REST verbs: `GET` list, `POST` create, `GET /:id` show,
+`PUT`/`PATCH /:id` update, `DELETE /:id` remove. Versions have no create or update.
 
-### Categories
+## Public Reads
 
-```
-GET    /api/v1/categories           → List categories
-GET    /api/v1/categories/:id       → Get single category
-POST   /api/v1/categories           → Create category
-PUT    /api/v1/categories/:id       → Update category
-DELETE /api/v1/categories/:id       → Delete category
-```
+Only these work without a token: `GET /cbapi/v1`, and list and show for entries, pages and
+contentStore. Everything else needs a token.
 
-### Authors
+Callers without the content type's `_ADMIN` or `_EDITOR` permission can only show content that is
+published, not expired, and not password protected, on an active site. Anything else returns `404`.
+Lists return only published content for every caller. Comments are visible to callers without
+`COMMENTS_ADMIN` only once approved, without the commenter's email and IP.
 
-```
-GET    /api/v1/authors              → List authors
-GET    /api/v1/authors/:id          → Get single author
-POST   /api/v1/authors              → Create author
-PUT    /api/v1/authors/:id          → Update author
-DELETE /api/v1/authors/:id          → Delete author
+```js
+const list = await fetch( "/cbapi/v1/sites/default/entries?page=1&maxRows=10&category=news" );
+const one  = await fetch( "/cbapi/v1/sites/default/entries/my-first-post" );
+// Nested page slugs contain "/", so pass them as a query parameter
+const page = await fetch( "/cbapi/v1/sites/default/pages?slug=products/widgets" );
 ```
 
-### ContentStore
+## Query Parameters
 
-```
-GET    /api/v1/contentstore         → List all content store items
-GET    /api/v1/contentstore/:key    → Get item by key
-POST   /api/v1/contentstore         → Create item
-PUT    /api/v1/contentstore/:key    → Update item
-DELETE /api/v1/contentstore/:key    → Delete item
-```
+| Parameter | Applies to |
+|-----------|------------|
+| `page`, `maxRows` (default 25, limit 500) | Lists |
+| `sortOrder` | Lists, for example `publishedDate DESC` |
+| `includes`, `excludes`, `ignoreDefaults` | Shape of the returned objects (mementifier) |
+| `search`, `category`, `author` | Entries, pages, contentStore lists |
+| `parent`, `slugPrefix`, `slug` | Pages, contentStore lists |
+| `showInMenu` | Pages list |
+| `slugSearch` | ContentStore list |
 
-### Menus
-
-```
-GET    /api/v1/menus                → List menus
-GET    /api/v1/menus/:slug          → Get menu by slug
-POST   /api/v1/menus                → Create menu
-PUT    /api/v1/menus/:slug          → Update menu
-DELETE /api/v1/menus/:slug          → Delete menu
-```
-
-### Sites
-
-```
-GET    /api/v1/sites                → List sites
-GET    /api/v1/sites/:id            → Get single site
-POST   /api/v1/sites                → Create site
-PUT    /api/v1/sites/:id            → Update site
-DELETE /api/v1/sites/:id            → Delete site
-```
+Page and contentStore lists return only root items unless you pass `parent`, `search`, `category`,
+`author`, `slugPrefix` or `slugSearch`.
 
 ## Response Format
 
-### List Response
-
 ```json
 {
-	"data": [
-		{ "id": "...", "title": "...", "slug": "...", ... }
-	],
-	"total": 100,
-	"page": 1,
-	"maxRows": 25
+	"error" : false,
+	"messages" : [],
+	"data" : [],
+	"pagination" : { "totalRecords" : 42, "maxRows" : 25, "totalPages" : 2, "page" : 1, "offset" : 0 }
 }
 ```
 
-### Single Resource Response
+## Creating and Updating Content
 
-```json
-{
-	"data": {
-		"id": "...",
-		"title": "...",
-		"slug": "...",
-		"content": "...",
-		"author": { ... },
-		"categories": [ ... ],
-		...
+`content` is required on create. Each save with `content` adds a new version.
+
+```js
+await fetch( "/cbapi/v1/sites/default/entries", {
+	method : "POST",
+	headers : { ...headers, "Content-Type" : "application/json" },
+	body : JSON.stringify( {
+		title : "Hello",
+		slug : "hello",
+		content : "<p>Body</p>",
+		changelog : "First draft",
+		isPublished : false,
+		categories : [ "news" ], // slugs, created if missing
+		customFields : [ { key : "subtitle", value : "Welcome" } ]
+	} )
+} );
+```
+
+## Adding Your Own Endpoints
+
+Put them in a ContentBox custom module (`modules_app/contentbox-custom/_modules/<name>/`). The module
+declares `ModuleConfig.cfc` and its own JWT firewall rule, so it behaves like the core API.
+
+```js
+// ModuleConfig.cfc
+component {
+	this.title      = "My API";
+	this.entryPoint = "/myapi/v1";
+
+	function configure(){
+		settings = {
+			cbsecurity : {
+				firewall : {
+					invalidAuthenticationEvent  : "contentbox-api-v1:auth.onAuthenticationFailure",
+					defaultAuthenticationAction : "override",
+					invalidAuthorizationEvent   : "contentbox-api-v1:auth.onAuthorizationFailure",
+					defaultAuthorizationAction  : "override",
+					rules     : [ { match : "event", secureList : "myapi\:.*" } ],
+					validator : "JwtAuthValidator@cbSecurity"
+				}
+			}
+		};
 	}
 }
 ```
 
-### Error Response
-
-```json
-{
-	"error": true,
-	"message": "Resource not found",
-	"details": "..."
-}
-```
-
-## Creating Custom API Endpoints
-
-### Custom API Handler
-
-```boxlang
-// handlers/api/v1/CustomResource.bx
-component extends="contentbox.modules.contentbox-api.modules.contentbox-api-v1.handlers.baseHandler" singleton {
-
-	property name="ormService" inject="CustomEntityService@contentbox"
-	variables.entity = "CustomEntity"
-	variables.sortOrder = "createdDate DESC"
-
-	// Override index for custom filtering
-	function index( event, rc, prc, criteria, results ){
-		// Custom filtering logic
-		prc.criteria = ormService.newCriteria()
-		if( structKeyExists( rc, "status" ) ){
-			prc.criteria.isEq( "status", rc.status )
-		}
-
-		// Delegate to parent
-		super.index( event, rc, prc, prc.criteria )
+```js
+// config/Router.cfc
+component {
+	function configure(){
+		get( "/sites/:site/latest", "latest.index" );
 	}
+}
 
-	// Add custom action
-	function publish( event, rc, prc ){
-		entity = ormService.get( rc.id )
-		entity.setStatus( "published" )
-		ormService.save( entity )
+// handlers/latest.cfc
+component extends="coldbox.system.RestHandler" {
 
-		renderData(
-			type       : "json",
-			data       : { success : true, entity : entity.getMemento() },
-			statusCode : 200
-		)
+	property name="siteService" inject="siteService@contentbox";
+	property name="entryService" inject="entryService@contentbox";
+
+	function index( event, rc, prc ) secured="ENTRIES_ADMIN,ENTRIES_EDITOR" {
+		var site    = siteService.getBySlugOrFail( rc.site );
+		var results = entryService.findPublishedContent( siteID : site.getSiteID(), max : 5 );
+		event.getResponse().setData(
+			results.content.map( ( entry ) => entry.getMemento( profile : "response" ) )
+		);
 	}
 
 }
 ```
 
-### Custom API Routes
+The folder name (`myapi` above) is the module name used in event patterns.
 
-Register routes in your module's `ModuleConfig.bx`:
-
-```boxlang
-routes = [
-	// RESTful resources
-	{ pattern : "/api/v1/custom", handler : "api/v1/customResource" },
-	{ pattern : "/api/v1/custom/:id", handler : "api/v1/customResource" },
-	// Custom actions
-	{ pattern : "/api/v1/custom/:id/publish", handler : "api/v1/customResource", action : "publish" }
-]
-```
-
-## Headless CMS Usage
-
-### Frontend Integration
-
-Use the API to build headless frontends:
-
-```javascript
-// Fetch entries
-const response = await fetch('/api/v1/entries?page=1&maxRows=10', {
-  headers: { 'Authorization': `Bearer ${token}` }
-});
-const { data, total, page } = await response.json();
-
-// Fetch single page by slug
-const pageResponse = await fetch('/api/v1/pages/my-page-slug', {
-  headers: { 'Authorization': `Bearer ${token}` }
-});
-const { data: page } = await pageResponse.json();
-```
-
-### Content Rendering
-
-The API returns content with all fields, including:
-
-- `title`, `slug`, `content` (HTML)
-- `publishedDate`, `createdDate`, `modifiedDate`
-- `author` (nested object)
-- `categories` (array)
-- `customFields` (if configured)
-- `featuredImage` (media reference)
-
-## API Security
-
-### Firewall Rules
-
-API routes are protected by cbSecurity rules. Configure in settings:
-
-```boxlang
-settings.cbsecurity = {
-	firewall : {
-		invalidAuthenticationEvent : "cbapi/auth/unauthorized",
-		defaultAuthenticationAction : "redirect",
-		invalidAuthorizationEvent : "cbapi/auth/forbidden",
-		defaultAuthorizationAction : "redirect"
-	}
-}
-```
-
-### Rate Limiting
-
-The core `RateLimiter@contentbox` interceptor protects against brute-force attacks.
+For full CRUD over an ORM service, extend `contentbox-api-v1.handlers.baseHandler` (built on the
+cborm resources handler), inject the service as `ormService`, and set `variables.entity` and
+`variables.sortOrder`. It exposes `index`, `create`, `show`, `update` and `delete`, so put a `secured`
+annotation on every action you do not mean to open to all token holders.
 
 ## Best Practices
 
-1. **Extend `baseHandler`** — get CRUD operations for free
-2. **Inject `ormService`** — use the correct virtual entity service
-3. **Use `variables.entity`** — set the singular entity name
-4. **Set `variables.sortOrder`** — define default sorting
-5. **Use `param` for defaults** — set safe defaults for query parameters
-6. **Override methods as needed** — customize `index`, `show`, etc.
-7. **Use `renderData()`** — for consistent JSON responses
-8. **Announce interception points** — for extensibility
-9. **Include related entities** — use `includes` parameter for nested data
-10. **Handle errors gracefully** — return proper error responses
-
-## Engine Compatibility
-
-This skill targets **BoxLang** engine. For CFML-specific syntax (Lucee 5+, Adobe ColdFusion 2018+), see the CFML variant of this skill.
-
-Key BoxLang advantages:
-- Cleaner script syntax without `<cfcomponent>` / `<cffunction>` tags
-- No parentheses needed for zero-argument function calls
-- `#{...}#` for inline expression output in `.bx` templates
-- Modern syntax: `?:` null coalescing, `?.` safe navigation
-- Native support for modern data structures
+1. Give API users only the permissions they need
+2. Never ship credentials or refresh tokens in public frontend code; use public reads there
+3. Add `secured` to every custom action that changes data
+4. Populate from `rc` with explicit `include` lists
+5. Use `event.getResponse()` so your responses match the core format
+6. Serve the API over HTTPS

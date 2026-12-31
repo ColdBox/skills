@@ -1,437 +1,229 @@
 ---
 name: contentbox-boxlang-theme-development
-description: "Use this skill when creating or customizing ContentBox themes, including theme structure, metadata/settings, layout and view composition, collection templates, widget overrides, and theme lifecycle callbacks."
+description: "Use this skill when creating or customizing ContentBox themes: theme structure, the Theme.cfc descriptor and settings, layouts and views, collection templates, theme widgets and lifecycle callbacks."
 applyTo: "**/*.{bx,bxm,cfc,cfm,cfml}"
 ---
 
 # ContentBox Theme Development (BoxLang)
 
-Build custom themes for ContentBox CMS using BoxLang. Themes control the visual presentation of all public-facing content — blog entries, pages, archives, search results, and error pages.
+A theme renders the public site. The core theme lives in `modules/contentbox/themes/default` and is the
+best reference. Put your own themes in `modules_app/contentbox-custom/_themes/{themeName}/`; a custom
+theme with the same folder name as a core theme replaces it.
 
-## Theme Structure
+```bash
+box contentbox create theme myTheme
+```
 
-A ContentBox theme is a directory under `modules_app/contentbox-custom/_themes/` (custom) or `modules/contentbox/themes/` (core) containing:
+## File Types
+
+ContentBox looks for these exact extensions:
+
+- `Theme.cfc` (or `{themeName}.cfc`), script `component` syntax
+- layouts, views and templates: `.cfm` files (CFML tags, run by BoxLang)
+- widgets: `.cfc`
+
+## Structure
 
 ```
-MyTheme/
-├── Theme.bx               ← Theme metadata, settings, lifecycle callbacks
-├── screenshot.png         ← Theme preview image (shown in admin)
+myTheme/
+├── Theme.cfc
+├── screenshot.png
 ├── layouts/
-│   ├── blog.bx            ← MANDATORY: Blog entry layout
-│   └── pages.bx           ← MANDATORY: Page layout
-│   ├── maintenance.bx     ← Optional: Maintenance mode layout
-│   └── search.bx          ← Optional: Search results layout (defaults to pages)
+│   ├── blog.cfm            required
+│   ├── pages.cfm           required
+│   ├── search.cfm          optional, else pages
+│   └── maintenance.cfm     optional, else pages
 ├── views/
-│   ├── index.bx           ← MANDATORY: Home page (blog entry listing)
-│   ├── entry.bx           ← MANDATORY: Single blog entry with comments
-│   ├── page.bx            ← MANDATORY: Single page rendering
-│   ├── archives.bx        ← MANDATORY: Blog archives view
-│   ├── error.bx           ← MANDATORY: Error display
-│   ├── notfound.bx        ← Optional: Entry not found view
-│   └── maintenance.bx     ← Optional: Maintenance mode view
-├── templates/
-│   ├── entry.bx           ← Collection template for entry iterations
-│   ├── category.bx        ← Collection template for category iterations
-│   └── comment.bx         ← Collection template for comment iterations
-├── widgets/               ← Theme-specific widget overrides
-│   └── MyWidget.bx        ← Overrides core widgets of the same name
-└── includes/              ← Help files, assets, etc.
+│   ├── index.cfm           blog home
+│   ├── entry.cfm           single entry
+│   ├── page.cfm            single page
+│   ├── archives.cfm
+│   ├── search.cfm          content search results
+│   ├── notfound.cfm
+│   ├── error.cfm
+│   └── maintenance.cfm     optional
+├── templates/              entry.cfm, category.cfm, comment.cfm
+├── widgets/                theme widgets
+└── includes/               assets, help files
 ```
 
-## Theme.bx
+A layout may have export variants named `{layout}_{format}.cfm` (the default theme ships `print`,
+`pdf` and `doc`).
 
-The `Theme.bx` defines metadata, settings, and lifecycle callbacks:
+## Theme.cfc
 
 ```boxlang
-// Theme Metadata
-this.name          = "My Custom Theme";
-this.description   = "A beautiful custom theme for ContentBox";
-this.version       = "1.0.0";
-this.author        = "Your Name";
-this.authorURL     = "https://example.com";
-this.screenShotURL = "screenshot.png";
+component {
 
-// Theme Settings — array of setting structs
-this.settings = [
-	{
-		name         : "siteTitle",
-		defaultValue : "My Site",
-		type         : "text",
-		label        : "Site Title:",
-		required     : true,
-		group        : "General"
-	},
-	{
-		name         : "primaryColor",
-		defaultValue : "#3b82f6",
-		type         : "color",
-		label        : "Primary Color:",
-		group        : "Colors"
-	},
-	{
-		name         : "showSidebar",
-		defaultValue : true,
-		type         : "boolean",
-		label        : "Show Sidebar:",
-		group        : "Layout"
-	},
-	{
-		name         : "layoutStyle",
-		defaultValue : "grid",
-		type         : "select",
-		label        : "Entry Layout:",
-		options      : "grid,list,masonry",
-		group        : "Layout"
-	},
-	{
-		name         : "footerText",
-		defaultValue : "",
-		type         : "textarea",
-		label        : "Footer Text:",
-		group        : "General"
+	// All five are read at registration
+	this.name          = "My Theme"
+	this.description   = "A custom theme"
+	this.version       = "1.0.0"
+	this.author        = "Your Name"
+	this.authorURL     = "https://example.com"
+	// Relative to the theme folder
+	this.screenShotURL = "screenshot.png"
+
+	this.settings = [
+		{ name : "footerText", defaultValue : "", type : "textarea", label : "Footer Text:", group : "Footer" },
+		{ name : "showSearch", defaultValue : "true", type : "boolean", label : "Show Search", group : "Header" },
+		{ name : "accent", defaultValue : "blue", type : "select", label : "Accent:", optionsUDF : "getAccents", group : "Header" }
+	]
+
+	array function getAccents(){
+		return [ "blue", "green" ]
 	}
-];
 
-/**
- * Called when the theme is activated
- */
-function onActivation(){
-	// Run setup logic, create default content, etc.
-}
+	function onActivation(){}
+	function onDeactivation(){}
+	function onDelete(){}
 
-/**
- * Called when the theme is deactivated
- */
-function onDeactivation(){
-	// Cleanup logic
-}
-
-/**
- * Called when the theme is deleted
- */
-function onDelete(){
-	// Cleanup logic
 }
 ```
 
-### Setting Types
+`onActivation()` also runs each time ContentBox starts the theme for a site (application startup and
+site saves), so make it safe to run repeatedly. `onDeactivation()` runs when the site switches away,
+`onDelete()` when a custom theme is removed.
 
-| Type | Description |
-|------|-------------|
-| `text` | Single-line text input (default) |
-| `textarea` | Multi-line text area |
-| `boolean` | Checkbox toggle |
-| `select` | Dropdown select box |
-| `color` | Color picker |
+The descriptor is created through WireBox and registered as an interceptor, so it can use
+`property ... inject` and define interception methods such as `cbui_footer()`. Declare your own points
+in `this.customInterceptionPoints`.
 
-### Setting Struct Keys
+### Setting Keys
 
-| Key | Required | Description |
-|-----|----------|-------------|
-| `name` | Yes | Setting name (saved as `cb_themeName_settingName`) |
-| `defaultValue` | Yes | Default value |
-| `type` | No | HTML control type (default: `text`) |
-| `label` | No | HTML label (defaults to `name`) |
-| `required` | No | Whether the setting is required (default: `false`) |
-| `title` | No | HTML title attribute |
-| `options` | No | For `select`: comma-separated list or array of values, or array of `{name, value}` structs |
-| `optionsUDF` | No | UDF name (no parentheses) that returns options, e.g., `getColors` |
-| `group` | No | Group name for organizing settings |
-| `groupIntro` | No | Description text for a group |
-| `fieldDescription` | No | Description for an individual field |
-| `fieldHelp` | No | HTML for a modal help popup (use `loadHelpFile()` helper) |
+| Key | Notes |
+|-----|-------|
+| `name`, `defaultValue` | Required |
+| `type` | `text` (default), `textarea`, `boolean` (true/false select), `select`, `color` |
+| `label`, `title` | Control label and HTML title |
+| `required` | Adds a validation constraint |
+| `options` / `optionsUDF` | For `select`: list, array, or array of `{ name, value }`; or the name of a descriptor method |
+| `group`, `groupIntro` | Panel grouping; keep settings of a group together |
+| `fieldDescription`, `fieldHelp` | Help text, and HTML for a help modal |
 
-## Accessing Theme Settings in Views
+Settings are stored per site as `cb_theme_{themeName}_{settingName}`. Read them with:
 
-Theme settings are available via the `cb` helper:
-
-```boxlang
-// Get a theme setting
-cb.getThemeSetting( "siteTitle" )
-cb.getThemeSetting( "primaryColor" )
-
-// With fallback default
-cb.getThemeSetting( "showSidebar", true )
+```cfml
+#cb.themeSetting( "footerText" )#
+<cfif cb.themeSetting( "showSearch", true )> ... </cfif>
 ```
 
-## Layout Files
+Without a default value, `themeSetting()` throws for an unknown setting.
 
-### blog.bx — Blog Entry Layout
+## Layouts
 
-```boxlang
+`cb`, `event`, `rc`, `prc` and `html` are available in layouts and views.
+
+```cfml
+<cfoutput>
+<cfparam name="args.sidebar" default="true">
 <!DOCTYPE html>
 <html lang="en">
 <head>
 	<meta charset="UTF-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1.0">
-	<title>#{cb.getContent().getTitle()}# — #{cb.getThemeSetting( "siteTitle" )}#</title>
-	#{renderView( view = "_assets/head" )}#
+	<title>#encodeForHTML( cb.getContentTitle() )#</title>
+	#cb.event( "cbui_beforeHeadEnd" )#
 </head>
 <body>
-	#{renderView( view = "_assets/header" )}#
+	#cb.event( "cbui_afterBodyStart" )#
+	#cb.quickView( "_header" )#
 
-	<main class="container">
-		#{renderView()}#
-	</main>
+	#cb.event( "cbui_beforeContent" )#
+	#cb.mainView( args = args )#
+	#cb.event( "cbui_afterContent" )#
 
-	#{renderView( view = "_assets/footer" )}#
+	#cb.quickView( "_footer" )#
+	#cb.event( "cbui_beforeBodyEnd" )#
 </body>
 </html>
+</cfoutput>
 ```
 
-### pages.bx — Page Layout
+Announce the `cbui_` points so modules can inject into your theme (also `cbui_footer`,
+`cbui_beforeSideBar`, `cbui_afterSideBar`).
 
-Similar structure to `blog.bx`, used for rendering static pages.
+## Views
 
-## View Files
-
-### index.bx — Home Page
-
-```boxlang
-// Render entries using collection template
-cb.renderCollection(
-	template   : "entry",
-	collection : prc.entries,
-	counter    : prc.start,
-	totalItems : prc.totalRecords
-)
-
-// Pagination
-cb.paginator(
-	totalRecords : prc.totalRecords,
-	maxRows      : prc.maxRows,
-	page         : prc.page,
-	pageLink     : cb.siteURL() & "/page/{page}",
-	align        : "center"
-)
+```cfml
+<!--- views/index.cfm --->
+<cfoutput>
+	#cb.event( "cbui_preIndexDisplay" )#
+	#cb.quickEntries()#
+	<cfif prc.entriesCount>
+		#cb.quickPaging()#
+	</cfif>
+	#cb.event( "cbui_postIndexDisplay" )#
+</cfoutput>
 ```
 
-### entry.bx — Single Blog Entry
+```cfml
+<!--- views/entry.cfm --->
+<cfoutput>
+<article>
+	<h1>#encodeForHTML( prc.entry.getTitle() )#</h1>
+	<p>#encodeForHTML( prc.entry.getAuthorName() )#, #prc.entry.getDisplayPublishedDate()#</p>
+	#prc.entry.renderContent()#
+	<p>#cb.quickCategoryLinks( prc.entry )#</p>
 
-```boxlang
-entry = cb.getContent()
-
-<article class="entry">
-	<header>
-		<h1>#{entry.getTitle()}#</h1>
-		<div class="meta">
-			By #{entry.getAuthor().getFullName()}#
-			on #{dateFormat( entry.getCreatedDate(), "mmmm d, yyyy" )}#
-		</div>
-	</header>
-
-	<div class="content">
-		#{entry.getHTMLContent()}#
-	</div>
-
-	// Categories
-	if( entry.getCategories().recordCount ){
-		writeOutput( '
-			<div class="categories">
-				#{cb.renderCollection(
-					template   : "category",
-					collection : entry.getCategories()
-				)}#
-			</div>
-		' )
-	}
-
-	// Comments
-	cb.widget( "CommentForm" )
+	<cfif cb.isCommentsEnabled( prc.entry )>
+		#cb.quickCommentForm( prc.entry )#
+	</cfif>
+	#cb.quickComments()#
 </article>
+</cfoutput>
 ```
 
-### page.bx — Single Page
-
-```boxlang
-page = cb.getContent()
-
-<article class="page">
-	<h1>#{page.getTitle()}#</h1>
-	<div class="content">
-		#{page.getHTMLContent()}#
-	</div>
-</article>
-```
-
-### archives.bx — Archives View
-
-```boxlang
-<h1>Archives</h1>
-
-// Monthly archives
-<div class="archives-by-month">
-	#{cb.renderCollection(
-		template   : "entry",
-		collection : prc.entries
-	)}#
-</div>
-
-// Pagination
-#{cb.paginator(
-	totalRecords : prc.totalRecords,
-	maxRows      : prc.maxRows,
-	page         : prc.page
-)}#
-```
-
-### error.bx — Error Display
-
-```boxlang
-<div class="error-page">
-	<h1>Error</h1>
-	<p>#{prc.errorMessage ?: "An unexpected error occurred."}#</p>
-	<a href="#{cb.siteURL()}#" class="btn">Return Home</a>
-</div>
-```
+`views/page.cfm` uses `prc.page` the same way. In `views/search.cfm` use
+`cb.getSearchResultsContent()` and `cb.quickSearchPaging()`.
 
 ## Collection Templates
 
-Templates in `templates/` are used with `cb.renderCollection()`. Each template receives:
+`quickEntries()`, `quickCategories()`, `quickComments()` and `quickRelatedContent()` render
+`templates/{name}.cfm` once per item. The item variable is `entry`, `category`, `comment` or
+`relatedContent`, with `_counter` and `_items`. Each helper accepts `template`, `collectionAs` and
+`args`.
 
-- `_counter` — Current iteration index (1-based)
-- `_items` — Total number of items in the collection
-- `{templateName}` — The object being rendered (e.g., `entry`, `category`, `comment`)
-
-### templates/entry.bx
-
-```boxlang
-<article class="entry-preview">
-	<h2>
-		<a href="#{cb.entryURL( entry )}#">#{entry.getTitle()}#</a>
-	</h2>
-	<div class="meta">
-		#{dateFormat( entry.getCreatedDate(), "mmmm d, yyyy" )}#
-		by #{entry.getAuthor().getFullName()}#
-	</div>
-	<div class="excerpt">
-		#{entry.getHTMLContentExcerpt()}#
-	</div>
+```cfml
+<!--- templates/entry.cfm --->
+<cfoutput>
+<article>
+	<h2><a href="#cb.linkEntry( entry )#">#encodeForHTML( entry.getTitle() )#</a></h2>
+	<cfif entry.hasExcerpt()>
+		#entry.renderExcerpt()#
+	<cfelse>
+		#entry.renderContent()#
+	</cfif>
 </article>
+</cfoutput>
 ```
 
-### templates/category.bx
+## CB Helper Reference
 
-```boxlang
-<a href="#{cb.categoryURL( category )}#" class="category-tag">
-	#{category.getCategory()}#
-</a>
-```
+| Need | Methods |
+|------|---------|
+| Site | `site()`, `siteName()`, `siteTagLine()`, `siteRoot()`, `siteBaseURL()`, `themeRoot()` |
+| Links | `linkHome()`, `linkBlog()`, `linkEntry()`, `linkPage()`, `linkCategory()`, `linkSearch()`, `linkRSS()` |
+| Current | `getCurrentEntry()`, `getCurrentPage()`, `getCurrentEntries()`, `isEntryView()`, `isPageView()`, `isBlogView()`, `isHomePage()` |
+| Render | `quickView()`, `quickLayout()`, `mainView()`, `widget()`, `contentStore( slug )` |
+| Navigation | `menu( slug )`, `rootMenu()`, `subPageMenu()`, `breadCrumbs()` |
+| Meta | `getContentTitle()`, `getContentDescription()`, `getContentKeywords()`, `getOpenGraphMeta()` |
+| Other | `themeSetting()`, `getCustomField( key, defaultValue )` |
 
-### templates/comment.bx
+## Theme Widgets
 
-```boxlang
-<div class="comment">
-	<div class="comment-author">#{comment.getAuthor()}#</div>
-	<div class="comment-date">#{dateFormat( comment.getCreatedDate(), "mmmm d, yyyy" )}#</div>
-	<div class="comment-body">#{comment.getComment()}#</div>
-</div>
-```
+A widget in the theme's `widgets/` folder is available while the theme is in use. `~Name` addresses it
+explicitly. A plain name resolves in this order: custom widget, theme widget, core widget. So a theme
+widget overrides a core widget of the same name, but not one in `_widgets`.
 
-## Widget Overrides
+## Activating
 
-Place widgets in `widgets/` to override core widgets of the same name:
-
-```boxlang
-// widgets/Menu.bx — overrides the core Menu widget
-component extends="contentbox.models.ui.BaseWidget" singleton {
-
-	function init(){
-		setName( "Menu" )
-		setVersion( "1.0.0" )
-		setDescription( "Custom menu widget override" )
-	}
-
-	any function renderIt( string menuName = "main" ){
-		// Custom menu rendering
-	}
-
-}
-```
-
-## The CB Helper
-
-The `cb` helper (`CBHelper@contentbox`) is the primary API for theme development:
-
-```boxlang
-// Site info
-cb.site()                    // Current site entity
-cb.siteURL()                 // Site base URL
-cb.siteName()                // Site name
-
-// Content
-cb.getContent()              // Current content (entry/page)
-cb.entryURL( entry )         // Entry permalink
-cb.pageURL( page )           // Page URL
-cb.categoryURL( category )   // Category URL
-
-// Theme settings
-cb.getThemeSetting( "name" )
-
-// Widgets
-cb.widget( "WidgetName", { arg1 : "value" } )
-
-// Rendering
-cb.renderCollection( template : "entry", collection : query )
-cb.renderView( view = "partial" )
-
-// Menus
-cb.menu( "main" )
-
-// RSS feeds
-cb.rssURL()
-cb.rssCommentsURL()
-
-// Search
-cb.searchURL()
-cb.searchURL( "query" )
-
-// Subscriptions
-cb.subscribeURL()
-cb.unsubscribeURL()
-```
-
-## Theme Discovery and Registration
-
-ContentBox discovers themes from two locations:
-
-1. **Core themes**: `modules/contentbox/themes/`
-2. **Custom themes**: `modules_app/contentbox-custom/_themes/`
-
-The `ThemeService@contentbox` builds the theme registry at startup. Custom themes override core themes of the same name.
-
-## Theme Switching
-
-Themes can be switched per-site via admin settings. The active theme is resolved at runtime:
-
-```boxlang
-// In a handler or service
-property name="themeService" inject="themeService@contentbox"
-
-activeTheme = themeService.getActiveTheme()
-themePath   = themeService.getThemePath( activeTheme )
-```
+New theme folders are registered at application startup, so reinit after adding one. Then choose the
+theme for the current site in the admin under **Themes**.
 
 ## Best Practices
 
-1. **Always include mandatory files**: `Theme.bx`, `blog.bx`, `pages.bx`, `index.bx`, `entry.bx`, `page.bx`, `archives.bx`, `error.bx`
-2. **Use `cb` helper** for all URL generation — never hardcode paths
-3. **Use collection templates** for iterating over entries, categories, comments
-4. **Group theme settings** logically using the `group` key
-5. **Provide `screenshot.png`** for admin theme preview
-6. **Use `loadHelpFile()`** for field help that reads from `includes/help/`
-7. **Keep theme-specific widgets** in the theme's `widgets/` folder
-8. **Test with multiple content types** — entries, pages, categories, search results
-9. **Use `prc` scope** for handler-passed data in views
-10. **Leverage BoxLang features** — null coalescing (`?:`), Elvis operator, modern syntax
-
-## Engine Compatibility
-
-This skill targets **BoxLang** engine. For CFML-specific syntax (Lucee 5+, Adobe ColdFusion 2018+), see the CFML variant of this skill.
-
-Key BoxLang advantages:
-- Use `#{...}#` for inline expression output in `.bx` templates
-- No `<cfoutput>` wrapper needed
-- Modern syntax: `?:` null coalescing, `?.` safe navigation
-- Cleaner function calls without parentheses when no arguments
-- Native support for modern data structures
+1. Encode titles, author input, query values and settings used as text or attributes.
+2. Build every URL with `cb` link methods.
+3. Announce the `cbui_` points.
+4. Keep `onActivation()` idempotent.
+5. Test blog, page, search, not found and maintenance views.

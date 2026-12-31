@@ -1,358 +1,211 @@
 ---
 name: contentbox-boxlang-module-development
-description: "Use this skill when building ContentBox modules, including ModuleConfig conventions, admin integration, interceptors, routes, migrations, ORM entities, dependency registration, and module lifecycle hooks."
+description: "Use this skill when building ContentBox modules: module locations and lifecycle, ModuleConfig, admin menu and admin pages, permissions, interceptors, module widgets and ORM entities."
 applyTo: "**/*.{bx,bxm,cfc,cfm,cfml}"
 ---
 
 # ContentBox Module Development (BoxLang)
 
-Build custom modules for ContentBox CMS using BoxLang. Modules are ColdBox modules that extend ContentBox functionality — adding new admin panels, API endpoints, widgets, interceptors, or content features.
+A ContentBox module is a ColdBox module that ContentBox discovers, records in the database and lets an
+administrator activate, deactivate and remove from the Modules page.
 
-## Module Architecture
+## Locations
 
-ContentBox uses a layered module architecture:
+| Folder | Use |
+|--------|-----|
+| `modules_app/contentbox-custom/_modules/{name}/` | Your own modules, kept with your site |
+| `modules/contentbox/modules_user/{name}/` | ContentBox managed modules, for example installed packages |
 
-| Layer | Path | Purpose |
-|-------|------|---------|
-| **Core** | `modules/contentbox/` | ContentBox engine (do not modify) |
-| **Sub-modules** | `modules/contentbox/modules/` | Admin, API, UI, deps |
-| **Custom** | `modules_app/contentbox-custom/` | User-owned customizations |
-| **Standalone** | `modules/` | Independent ColdBox modules |
+Do not edit `modules/contentbox/modules/`, that is ContentBox itself.
 
-### Module Locations for Custom Code
+Scaffold a module from the site root with the ContentBox CLI:
 
-| Type | Location |
-|------|----------|
-| Custom modules | `modules_app/contentbox-custom/_modules/` |
-| Custom widgets | `modules_app/contentbox-custom/_widgets/` |
-| Custom themes | `modules_app/contentbox-custom/_themes/` |
-| Custom content | `modules_app/contentbox-custom/_content/` |
-| Standalone modules | `modules/{moduleName}/` |
+```bash
+box contentbox create module myModule
+```
 
-## ModuleConfig.bx
+## ModuleConfig.cfc
 
-Every module requires a `ModuleConfig.bx` at its root:
+ContentBox only registers a folder that has a `ModuleConfig.cfc`. Use script `component` syntax; a
+`ModuleConfig.bx` is not picked up.
 
 ```boxlang
-// modules_app/contentbox-custom/_modules/myModule/ModuleConfig.bx
+// modules_app/contentbox-custom/_modules/myModule/ModuleConfig.cfc
+component {
 
-// Module Properties
-this.title              = "My Module"
-this.author             = "Your Name"
-this.webURL             = "https://example.com"
-this.version            = "1.0.0"
-this.description        = "Description of my module"
-this.viewParentLookup   = true
-this.layoutParentLookup = true
-this.entryPoint         = "mymodule"
-this.modelNamespace     = "mymodule"
-this.cfmapping          = "mymodule"
-this.dependencies       = [ "contentbox" ]
+	this.title       = "My Module"
+	this.author      = "Your Name"
+	this.webURL      = "https://example.com"
+	this.description = "What the module does"
+	this.version     = "1.0.0"
+	// Keep the entry point equal to the folder name
+	this.entryPoint  = "myModule"
 
-function configure(){
-	// Module Settings
-	settings = {
-		mySetting : "defaultValue"
-	}
+	function configure(){
+		settings = { greeting : "Hello" }
 
-	// Layout Settings
-	layoutSettings = {
-		defaultLayout : "layout.bx"
-	}
+		routes = [
+			{ pattern : "/", handler : "home", action : "index" },
+			{ pattern : "/:handler/:action?" }
+		]
 
-	// Custom Interception Points
-	interceptorSettings = {
-		customInterceptionPoints : [
-			"onMyModuleEvent"
+		interceptorSettings = { customInterceptionPoints : "onMyModuleEvent" }
+
+		interceptors = [
+			{ class : "#moduleMapping#.interceptors.ContentListener" }
 		]
 	}
 
-	// Interceptors
-	interceptors = [
-		{
-			class : "mymodule.interceptors.MyInterceptor",
-			name  : "MyInterceptor@mymodule"
-		}
-	]
+	// ColdBox lifecycle: the module is loaded / unloaded
+	function onLoad(){}
+	function onUnload(){}
 
-	// Routes
-	routes = [
-		{ pattern : "/mymodule/:action", handler : "home" }
-	]
+	// ContentBox lifecycle: an administrator acts on the module
+	function onActivate(){}
+	function onDeactivate(){}
+	function onDelete(){}
 
-	// i18n
-	cbi18n = {
-		resourceBundles : {
-			"mymodule" : "#moduleMapping#/i18n/mymodule"
-		}
-	}
-}
-
-function onLoad(){
-	// Post-load initialization
-	// Register services, widgets, etc.
-}
-
-function onUnload(){
-	// Cleanup on module unload
 }
 ```
 
-### ModuleConfig Properties
+ContentBox reads `title`, `author`, `webURL`, `description`, `version`, `entryPoint` and `forgeboxSlug`
+into the module record.
 
-| Property | Description |
-|----------|-------------|
-| `title` | Module display name |
-| `author` | Author name |
-| `webURL` | Author/project website |
-| `version` | Module version |
-| `description` | Module description |
-| `viewParentLookup` | Inherit views from parent modules (`true`/`false`) |
-| `layoutParentLookup` | Inherit layouts from parent modules (`true`/`false`) |
-| `entryPoint` | SES URL prefix for module routes |
-| `modelNamespace` | WireBox DI namespace (e.g., `@mymodule`) |
-| `cfmapping` | ColdFusion mapping for the module |
-| `dependencies` | Array of required module names |
+## Lifecycle
 
-### ModuleConfig Methods
+1. A new module found on disk is registered as inactive.
+2. Activate it in the admin (**Modules**); use the rescan action there if it is not listed.
+3. `onActivate()` runs after ColdBox activates it. If it throws, the module is left inactive.
+4. `onDeactivate()` runs before the module is unloaded. Errors are logged.
+5. Removing a module calls `onDelete()` and then **deletes its folder**.
 
-| Method | When Called | Purpose |
-|--------|-------------|---------|
-| `configure()` | Module registration | Define settings, routes, interceptors |
-| `onLoad()` | After module loaded | Post-load initialization |
-| `onUnload()` | Module unloaded | Cleanup resources |
-| `onMissingMethod()` | Missing method calls | Dynamic method handling |
-
-## Module Directory Structure
+## Layout
 
 ```
 myModule/
-├── ModuleConfig.bx        ← Module configuration
-├── box.json               ← ForgeBox/CommandBox metadata
-├── handlers/              ← ColdBox event handlers
-│   └── Home.bx
-├── models/                ← Business logic and entities
-│   ├── services/
-│   │   └── MyService.bx
-│   └── entities/
-│       └── MyEntity.bx
-├── views/                 ← View templates
-│   └── home/
-│       └── index.bx
-├── layouts/               ← Layout templates
-│   └── layout.bx
-├── interceptors/          ← ColdBox interceptors
-│   └── MyInterceptor.bx
-├── widgets/               ← ContentBox widgets
-│   └── MyWidget.bx
-├── modules/               ← Nested sub-modules
-│   └── subModule/
-├── config/                ← Configuration files
-│   └── Router.bx
-├── i18n/                  ← Resource bundles
-│   └── mymodule.properties
-├── migrations/            ← Database migrations
-│   └── 001_create_my_table.bx
-└── includes/              ← Static assets, help files
-    ├── css/
-    ├── js/
-    └── help/
+├── ModuleConfig.cfc
+├── box.json
+├── handlers/
+├── models/
+├── views/
+├── interceptors/
+└── widgets/        ContentBox widgets (*.cfc)
 ```
 
-## Creating an Admin Module
+## Admin Menu
 
-To add functionality to the ContentBox admin:
-
-```boxlang
-// ModuleConfig.bx with admin integration
-
-this.title          = "My Admin Module"
-this.entryPoint     = "cbadmin/myModule"
-this.modelNamespace = "myModule"
-this.dependencies   = [ "contentbox", "contentbox-admin" ]
-
-function configure(){
-	settings = {}
-
-	interceptorSettings = {
-		customInterceptionPoints : []
-	}
-
-	routes = [
-		{ pattern : "/cbadmin/myModule/:action", handler : "myModule" }
-	]
-}
-
-function onLoad(){
-	// Register with admin menu via interception
-}
-```
-
-### Admin Handler Pattern
-
-```boxlang
-// handlers/MyModule.bx
-component extends="contentbox.modules.contentbox-admin.handlers.baseHandler" singleton {
-
-	function index(){
-		prc.pageTitle = "My Module"
-		setView( "myModule/index" )
-	}
-
-}
-```
-
-## Registering Admin Menu Items
-
-Listen to `cbadmin_onAdminMenuLoad` to add menu items:
-
-```boxlang
-// interceptors/AdminMenu.bx
-component {
-
-	function configure(){
-	}
-
-	function onAdminMenuLoad( event, data, buffer, rc, prc ){
-		// Add menu item to data.menuItems
-		arrayAppend( data.menuItems, {
-			name       : "My Module",
-			link       : event.buildLink( "cbadmin/myModule" ),
-			icon       : "star",
-			permission : "MYMODULE_ACCESS"
-		} )
-	}
-
-}
-```
-
-## Registering 2FA Providers
-
-Register custom two-factor authentication providers in `onLoad()`:
+Add menu entries in `onLoad()` and remove them in `onUnload()` with `AdminMenuService@contentbox`.
 
 ```boxlang
 function onLoad(){
-	twoFactorService = wirebox.getInstance( "twoFactorService@contentbox" )
-	twoFactorService.registerProvider(
-		wirebox.getInstance( "MyTwoFactorProvider@myModule" )
+	var menuService = controller.getWireBox().getInstance( "AdminMenuService@contentbox" )
+	menuService.addSubMenu(
+		topMenu     = menuService.MODULES,
+		name        = "myModule",
+		label       = "My Module",
+		href        = menuService.buildModuleLink( "myModule", "home.index" ),
+		permissions = "MODULES_ADMIN"
 	)
 }
-```
 
-## Registering Content Helpers
-
-Inject mixins into all content objects:
-
-```boxlang
-// In core ModuleConfig.bx configure()
-settings.contentHelpers = [
-	"myModule.models.mixins.MyContentMixin"
-]
-```
-
-## Database Migrations
-
-Use cfmigrations for schema changes:
-
-```boxlang
-// migrations/001_create_my_table.bx
-function up( schema, qb ){
-	schema.create( "my_table", function( table ){
-		table.increments( "id" ).primary()
-		table.string( "name" ).nullable( false )
-		table.timestamps()
-	} )
-}
-
-function down( schema, qb ){
-	schema.drop( "my_table" )
+function onUnload(){
+	var menuService = controller.getWireBox().getInstance( "AdminMenuService@contentbox" )
+	menuService.removeSubMenu( topMenu = menuService.MODULES, name = "myModule" )
 }
 ```
 
-Run migrations:
-```bash
-box run-script contentbox:migrate
-box run-script contentbox:migrate:up
+The service also has `addTopMenu()`, `addHeaderMenu()`, `addHeaderSubMenu()`, `removeTopMenu()`,
+`removeHeaderMenu()` and `removeHeaderSubMenu()`.
+
+## Admin Pages and Permissions
+
+Admin module pages are served through the admin at `cbadmin/module/{entryPoint}/{handler}/{action}`.
+That proxy requires the `MODULES_ADMIN` permission. The same handlers are also reachable through the
+module's own entry point, so protect both paths:
+
+```boxlang
+// handlers/home.cfc
+component {
+
+	// `secured` protects direct requests to this action
+	function index( event, rc, prc ) secured="MODULES_ADMIN" {
+		event.setView( "home/index" )
+	}
+
+	function purge( event, rc, prc ) secured="MODULES_ADMIN" {
+		// The annotation is not evaluated for calls proxied by the admin, so check
+		// any narrower permission inside the action
+		if ( !prc.oCurrentAuthor.hasPermission( "RELOAD_CACHES" ) ) {
+			event.renderData( data = "Not allowed", statusCode = 403 )
+			return
+		}
+		// do the work
+	}
+
+}
 ```
+
+Put no handler behind the admin menu that relies on the menu entry being hidden for its security.
+
+To build a link to a module event in views use `cb.buildModuleLink( "myModule", "home.index" )`; to
+relocate use `cb.moduleRelocate( module = "myModule", event = "home.index" )`.
+
+## Interceptors
+
+```boxlang
+// interceptors/ContentListener.cfc
+component {
+
+	// Runs when content is rendered; `data.builder` is a java.lang.StringBuilder, `data.content` the object
+	function cb_onContentRendering( event, data ){
+		data.builder.append( "<!-- rendered by myModule -->" )
+	}
+
+}
+```
+
+Public site points are prefixed `cbui_` (for example `cbui_onEntry`, `cbui_onPage`, `cbui_footer`,
+`cbui_beforeHeadEnd`), admin points `cbadmin_`. They are declared in the `ModuleConfig.cfc` of
+`contentbox-ui` and `contentbox-admin`; check there for the full list.
+
+## Module Widgets
+
+Put widgets in `widgets/`. They are available while the module is active and are addressed as
+`WidgetName@myModule`, for example `cb.widget( "Hello@myModule" )`. See the widget development skill.
 
 ## ORM Entities
 
-Create persistent entities with ContentBox conventions:
+The default ORM settings scan `modules_app` and `modules/contentbox/modules_user`, so module entities
+are picked up. Restart or reinit the application after adding one.
 
 ```boxlang
-// models/entities/MyEntity.bx
-component persistent="true" entityname="cbMyEntity" table="cb_my_table" extends="contentbox.models.BaseEntity" {
+// models/Note.cfc
+component persistent="true" entityname="myNote" table="my_note" extends="contentbox.models.BaseEntity" {
 
-	property name="myEntityID" fieldtype="id" generator="uuid" ormtype="string"
-	property name="name" ormtype="string" length="255" notnull="true"
-	property name="description" ormtype="text"
+	property name="noteID" column="noteID" fieldtype="id" generator="uuid" length="36" ormtype="string" update="false";
+	property name="title" column="title" length="255" notnull="true";
 
 }
 ```
 
-## Module Dependencies
+`BaseEntity` maps `createdDate`, `modifiedDate` and `isDeleted`, so your table needs those columns.
+ContentBox runs its own migrations only. Create and version your module's tables with your own
+cfmigrations setup.
 
-Declare dependencies in `ModuleConfig.bx`:
-
-```boxlang
-this.dependencies = [
-	"contentbox",           // Core ContentBox
-	"contentbox-admin",     // Admin module
-	"contentbox-api",       // API module
-	"cbsecurity",           // Security module
-	"cborm"                 // ORM module
-]
-```
-
-## Accessing ContentBox Services
+## ContentBox Services
 
 ```boxlang
-// Inject ContentBox services
-property name="entryService" inject="entryService@contentbox"
-property name="pageService" inject="pageService@contentbox"
-property name="authorService" inject="authorService@contentbox"
-property name="categoryService" inject="categoryService@contentbox"
-property name="menuService" inject="menuService@contentbox"
+property name="entryService"   inject="entryService@contentbox"
+property name="pageService"    inject="pageService@contentbox"
 property name="settingService" inject="settingService@contentbox"
-property name="securityService" inject="securityService@contentbox"
-property name="widgetService" inject="widgetService@contentbox"
-property name="themeService" inject="themeService@contentbox"
-property name="cb" inject="CBHelper@contentbox"
+property name="siteService"    inject="siteService@contentbox"
+property name="cb"             inject="CBHelper@contentbox"
 ```
-
-## Interception Points
-
-### Core ContentBox Interception Points
-
-| Point | When Fired |
-|-------|------------|
-| `cb_onContentRendering` | Before content is rendered |
-| `cb_onContentStoreRendering` | Before ContentStore content is rendered |
-
-### Admin Interception Points
-
-See the admin extension skill for the full list of `cbadmin_*` interception points.
 
 ## Best Practices
 
-1. **Use `modules_app/contentbox-custom/_modules/`** for user-owned modules
-2. **Declare dependencies** in `this.dependencies`
-3. **Use namespace injection** — `@moduleName` for DI
-4. **Follow ColdBox conventions** — handlers, models, views, layouts
-5. **Use migrations** for database changes — never modify schema directly
-6. **Extend base classes** — `BaseEntity`, `baseHandler`, `BaseWidget`
-7. **Register interceptors** for admin menu, content lifecycle, etc.
-8. **Use `provider:` injection** to avoid circular dependencies
-9. **Include `box.json`** for ForgeBox distribution
-10. **Test with all three engines** — Lucee, Adobe CF, BoxLang
-
-## Engine Compatibility
-
-This skill targets **BoxLang** engine. For CFML-specific syntax (Lucee 5+, Adobe ColdFusion 2018+), see the CFML variant of this skill.
-
-Key BoxLang advantages:
-- Cleaner script syntax without `<cfcomponent>` / `<cffunction>` tags
-- No parentheses needed for zero-argument function calls
-- `#{...}#` for inline expression output in `.bx` templates
-- Modern syntax: `?:` null coalescing, `?.` safe navigation
-- Native support for modern data structures
+1. Keep your modules in `_modules` under source control.
+2. Declare `secured` on every admin action and check narrow permissions in the action.
+3. Undo in `onUnload()` what `onLoad()` added.
+4. Encode all user supplied output (`encodeForHTML`, `encodeForHTMLAttribute`).
+5. Never edit ContentBox core files.

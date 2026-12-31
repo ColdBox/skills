@@ -1,300 +1,188 @@
 ---
 name: contentbox-boxlang-content-types
-description: "Use this skill when implementing ContentBox content models and rendering flows, including entries/pages/content stores, custom fields, entity relationships, lifecycle callbacks, and content-type specific behaviors."
+description: "Use this skill when working with ContentBox entries, pages and content store items: querying, creating and rendering content, versions, custom fields, content helpers, renderers and lifecycle events."
 applyTo: "**/*.{bx,bxm,cfc,cfm,cfml}"
 ---
 
-# ContentBox Content Types & Custom Fields (BoxLang)
-
-Extend ContentBox content types and add custom fields using BoxLang. ContentBox supports entries, pages, and ContentStore items with extensible custom field capabilities.
+# ContentBox Content Types and Custom Fields (BoxLang)
 
 ## Content Types
 
-ContentBox has three primary content types:
+All three extend `BaseContent` and share one `cb_content` table with a `contentType` discriminator.
 
-| Type | Entity | Service | Description |
-|------|--------|---------|-------------|
-| **Entries** | `Entry` | `entryService@contentbox` | Blog posts with dates, categories, comments |
-| **Pages** | `Page` | `pageService@contentbox` | Static pages with hierarchical structure |
-| **ContentStore** | `ContentStore` | `contentStoreService@contentbox` | Key-value content blocks |
+| Type | Entity name | Service | Own properties |
+|------|-------------|---------|----------------|
+| Entry (blog post) | `cbEntry` | `entryService@contentbox` | `excerpt` |
+| Page (hierarchical) | `cbPage` | `pageService@contentbox` | `excerpt`, `layout`, `order`, `showInMenu` |
+| Content Store (reusable block) | `cbContentStore` | `contentStoreService@contentbox` | `description`, `order` |
 
-### Entry Entity
+Shared properties include `title`, `slug`, `publishedDate`, `expireDate`, `isPublished`,
+`passwordProtection`, `allowComments`, `markup`, `showInSearch`, `featuredImage`, the `HTML*` SEO
+fields and the cache settings. Relationships: `creator`, `site`, `parent`, `children`, `categories`,
+`customFields`, `comments`, `contentVersions`, `relatedContent`, `linkedContent`, `contentTemplate`.
 
-```boxlang
-property name="entryService" inject="entryService@contentbox"
+## Reading Content
 
-// Entry properties
-entry.getEntryID()
-entry.getTitle()
-entry.getSlug()
-entry.getHTMLContent()
-entry.getPlainTextContent()
-entry.getPublishedDate()
-entry.getCreatedDate()
-entry.getModifiedDate()
-entry.getIsActive()
-entry.getIsPublished()
-entry.getHits()
-entry.getNumberOfComments()
+```js
+property name="entryService" inject="entryService@contentbox";
 
-// Relationships
-entry.getAuthor()              // Author entity
-entry.getCategories()          // Query of categories
-entry.getComments()            // Query of comments
-entry.getSite()                // Site entity
-entry.getFeaturedImage()       // Media entity
+// Published, unexpired, not password protected. Returns { count, content }
+var results = entryService.findPublishedContent(
+	siteID     : site.getSiteID(),
+	category   : "news",
+	searchTerm : "boxlang",
+	max        : 10,
+	offset     : 0,
+	sortOrder  : "publishedDate DESC"
+);
 
-// Status
-entry.getStatus()              // "published", "draft", "pending"
-entry.isPublished()
-entry.isDraft()
+// Returns a new unsaved object when not found
+var entry = entryService.findBySlug( slug : "my-post", siteID : site.getSiteID() );
+if ( entry.isLoaded() && !entry.isPasswordProtected() ) {
+	var html = entry.renderContent();
+}
 ```
 
-### Page Entity
+`findBySlug()` skips unpublished and expired content unless `showUnpublished` is true. It does not
+check password protection, so check `isPasswordProtected()` before showing the body.
 
-```boxlang
-property name="pageService" inject="pageService@contentbox"
+`pageService.findPublishedContent()` also takes `parent`, `slugPrefix` and `showInMenu`. The
+`search()` method of each service is for admin style filtering, including drafts.
 
-// Page properties
-page.getPageID()
-page.getTitle()
-page.getSlug()
-page.getHTMLContent()
-page.getPlainTextContent()
-page.getCreatedDate()
-page.getModifiedDate()
-page.getIsActive()
-page.getIsPublished()
-page.getMenuOrder()            // For ordering in menus
-page.getParent()               // Parent page (hierarchical)
-page.getChildren()             // Child pages
+In themes and widgets use `CBHelper@contentbox`:
 
-// Relationships
-page.getAuthor()
-page.getSite()
-page.getFeaturedImage()
+```js
+cb.getCurrentEntry();
+cb.getCurrentPage();
+cb.contentStore( "footer-text", "default text" );  // rendered published content
+cb.contentStoreObject( "footer-text" );            // the object, published or not
+cb.getCustomField( "subtitle", "" );               // of the current page or entry
 ```
 
-### ContentStore Entity
+## Useful Object Methods
 
-```boxlang
-property name="contentStoreService" inject="contentStoreService@contentbox"
-
-// ContentStore is a key-value store
-contentStoreService.getValue( "key" )
-contentStoreService.setValue( "key", "value" )
-contentStoreService.deleteValue( "key" )
-contentStoreService.getAll()
-
-// ContentStore entity
-item.getContentStoreID()
-item.getSlug()                 // The key
-item.getContent()              // The value
-item.getCreatedDate()
-item.getModifiedDate()
+```js
+content.getContent();           // raw active version
+content.renderContent();        // rendered and cached
+content.getAuthor();            // author of the active version
+content.getCreator();
+content.getCategoriesList();
+content.isContentPublished();   // published and the publish date has passed
+content.isExpired();
+content.getFeaturedImageURL();
+content.getNumberOfApprovedComments();
+content.getNumberOfHits();
+page.getLayoutWithInheritance();
+entry.renderExcerpt();          // entries and pages
 ```
+
+## Creating Content
+
+Body text lives in versions, so add a version instead of setting content on the object.
+
+```js
+property name="categoryService" inject="categoryService@contentbox";
+property name="securityService" inject="securityService@contentbox";
+
+var author = securityService.getAuthorSession();
+var entry  = entryService.new( { title : "Hello", slug : "hello" } );
+entry.setSite( site );
+entry.setCreator( author );
+entry.addNewContentVersion( content : "<p>Body</p>", changelog : "Created", author : author );
+entry.addCategories( categoryService.getOrCreateBySlug( "news", site ) );
+entry.setPublishedDate( now() );
+entryService.save( entry );
+```
+
+Pass the original slug as the second argument of `save()` when you rename published content, so
+ContentBox records a relocation: `pageService.save( page, originalSlug )`. For pages this also
+updates the child page slugs.
+
+Services do not validate on save. Validate first (`validateOrFail( entry )` in a handler); the
+constraints check title, slug uniqueness per site and type, and field sizes.
 
 ## Custom Fields
 
-ContentBox supports custom fields through the `cbCustomField` entity and service:
+Custom fields are key/value string pairs stored per content item. There are no field definitions or
+field types. Content templates can predefine field names with default values for the editor.
 
-```boxlang
-property name="customFieldService" inject="customFieldService@contentbox"
+```js
+property name="customFieldService" inject="customFieldService@contentbox";
 
-// Create custom field
-field = customFieldService.new( {
-	name        : "subtitle",
-	label       : "Subtitle",
-	type        : "text",         // text, textarea, boolean, select, date, number
-	required    : false,
-	defaultValue: "",
-	contentType : "entry",        // "entry", "page", or "all"
-	order       : 1
-} )
-customFieldService.save( field )
+entry.addCustomField(
+	customFieldService.new( { key : "subtitle", value : "Welcome", relatedContent : entry } )
+);
+entryService.save( entry );
 
-// Get custom fields for content type
-fields = customFieldService.findByContentType( "entry" )
+entry.getCustomField( "subtitle", "" );  // throws InvalidCustomField with no default
+entry.getCustomFieldsAsStruct();
 ```
 
-### Custom Field Types
+## Content Templates
 
-| Type | Description |
-|------|-------------|
-| `text` | Single-line text input |
-| `textarea` | Multi-line text area |
-| `boolean` | Checkbox toggle |
-| `select` | Dropdown select |
-| `date` | Date picker |
-| `number` | Numeric input |
-| `media` | Media picker |
-| `html` | HTML editor |
+`ContentTemplate` records (admin, per site) hold a JSON definition of default values for new
+content: title, body, markup, excerpt, SEO fields, layout, categories, custom fields and child
+template. A template can be restricted to a content type, assigned to a page for its children, or
+marked global for a type.
 
-### Accessing Custom Field Values
+## Rendering
 
-```boxlang
-// Get custom field value from entry
-subtitle = entry.getCustomFieldValue( "subtitle" )
+`renderContent()` announces `cb_onContentRendering` with a Java `StringBuilder` (`data.builder`) and
+the object (`data.content`). The core renderers run in this order:
 
-// Get all custom field values
-fields = entry.getCustomFields()
+| Renderer | Syntax |
+|----------|--------|
+| Link | `page:[slug]`, `pagessl:[slug]`, `entry:[slug]`, `entryssl:[slug]`, `root:[]` (theme root) |
+| Widget | `{{{WidgetName arg='value'}}}`, `{{{~ThemeWidget}}}`, `{{{Widget@module}}}`, `<widget widgetname="..." widgettype="...">` |
+| Setting | `${cb_site_email}`, `${rc:key}`, `${prc:key}`, `${i18n:key@bundle}` (secrets are masked) |
+| Markdown | Converts the body when `markup` is `Markdown` |
+
+Wrap text in `<escape></escape>` to show `${...}` or `{{{...}}}` literally.
+
+Add your own renderer as an interceptor in a module:
+
+```js
+component {
+	void function cb_onContentRendering( event, data ){
+		var html = arguments.data.builder.toString().replace( "[year]", year( now() ), "all" );
+		arguments.data.builder.setLength( 0 );
+		arguments.data.builder.append( html );
+	}
+}
 ```
 
 ## Content Helpers (Mixins)
 
-Inject mixins into all content objects via settings:
+Add methods to every content object with `contentHelpers` in `config/modules/contentbox.cfc`:
 
-```boxlang
-// In ModuleConfig.bx configure()
-settings.contentHelpers = [
-	"mymodule.models.mixins.MyContentMixin"
-]
+```js
+// config/modules/contentbox.cfc, inside configure()'s returned struct
+"contentHelpers" : [ "includes/contentHelpers.bxm" ]
 ```
 
-### Creating a Content Mixin
-
-```boxlang
-// models/mixins/MyContentMixin.bx
-component {
-
-	function getExcerpt( numeric maxLength = 200 ){
-		return left( this.getPlainTextContent(), arguments.maxLength ) & "..."
-	}
-
-	function getReadingTime(){
-		wordCount = arrayLen( listToArray( this.getPlainTextContent(), " " ) )
-		return ceiling( wordCount / 200 )
-	}
-
+```js
+// includes/contentHelpers.bxm
+<bx:script>
+function getReadingMinutes(){
+	return ceiling( listLen( getContent(), " " ) / 200 );
 }
+</bx:script>
 ```
 
-### Using Content Mixins
+## Admin Lifecycle Events
 
-```boxlang
-// After injecting, methods are available on all content objects
-excerpt  = entry.getExcerpt( 150 )
-readTime = entry.getReadingTime()
-```
+`Entry`, `Page` and `ContentStore` each have:
 
-## Content Rendering
+- `cbadmin_pre{Type}Save`, `cbadmin_post{Type}Save`: data `content`, `isNew`, `originalSlug`
+- `cbadmin_pre{Type}Remove` (data `content`), `cbadmin_post{Type}Remove` (data `contentID`)
+- `cbadmin_on{Type}StatusUpdate`: data `contentID`, `status`
 
-### Content Renderers
-
-ContentBox uses interceptors to process content before rendering:
-
-| Renderer | Class | Purpose |
-|----------|-------|---------|
-| **Link Renderer** | `LinkRenderer@contentbox` | Process internal links |
-| **Widget Renderer** | `WidgetRenderer@contentbox` | Process `{widget:...}` shortcodes |
-| **Setting Renderer** | `SettingRenderer@contentbox` | Process `{setting:...}` shortcodes |
-| **Markdown Renderer** | `MarkdownRenderer@contentbox` | Process Markdown content |
-
-### Widget Shortcode
-
-```
-{widget:WidgetName arg1="value" arg2="value"}
-```
-
-### Setting Shortcode
-
-```
-{setting:cb_site_title}
-```
-
-## Content Lifecycle
-
-### Entry Lifecycle
-
-```boxlang
-// Interception points
-cbadmin_preEntrySave      // Before entry saved
-cbadmin_postEntrySave     // After entry saved
-cbadmin_preEntryRemove    // Before entry deleted
-cbadmin_postEntryRemove   // After entry deleted
-cbadmin_onEntryStatusUpdate  // When status changes
-cb_onContentRendering     // Before content rendered
-```
-
-### Page Lifecycle
-
-```boxlang
-// Interception points
-cbadmin_prePageSave
-cbadmin_postPageSave
-cbadmin_prePageRemove
-cbadmin_postPageRemove
-cbadmin_onPageStatusUpdate
-cb_onContentRendering
-```
-
-## Content Queries
-
-### EntryService Queries
-
-```boxlang
-property name="entryService" inject="entryService@contentbox"
-
-// Find published entries
-entries = entryService.findPublishedContent(
-	max       : 10,
-	category  : "news",
-	searchTerm: "search term",
-	sortOrder : "publishedDate DESC",
-	siteID    : siteId
-)
-
-// Find by slug
-entry = entryService.findBySlug( "my-entry-slug" )
-
-// Find by category
-entries = entryService.findByCategory( "news" )
-
-// Find by author
-entries = entryService.findByAuthor( authorId )
-
-// Count entries
-count = entryService.countPublishedContent( siteID : siteId )
-```
-
-### PageService Queries
-
-```boxlang
-property name="pageService" inject="pageService@contentbox"
-
-// Find all pages
-pages = pageService.findAllWhere( { siteID : siteId, isPublished : true } )
-
-// Find by slug
-page = pageService.findBySlug( "about" )
-
-// Find children
-children = pageService.findChildren( parentId )
-
-// Find hierarchical
-tree = pageService.getHierarchicalPages( siteId )
-```
+These fire from the admin only, not from the API or your own service calls.
 
 ## Best Practices
 
-1. **Use services** — `entryService`, `pageService`, `contentStoreService`
-2. **Use `findBySlug()`** — for human-readable URL lookups
-3. **Always filter by `siteID`** — in multi-site installations
-4. **Use content helpers** — for reusable content methods
-5. **Use interception points** — for content lifecycle hooks
-6. **Validate custom fields** — ensure data integrity
-7. **Use `getPlainTextContent()`** — for excerpts and search
-8. **Use `getHTMLContent()`** — for rendering
-9. **Handle soft deletes** — check `isDeleted` flag
-10. **Cache expensive queries** — use CacheBox for performance
-
-## Engine Compatibility
-
-This skill targets **BoxLang** engine. For CFML-specific syntax (Lucee 5+, Adobe ColdFusion 2018+), see the CFML variant of this skill.
-
-Key BoxLang advantages:
-- Cleaner script syntax without `<cfcomponent>` / `<cffunction>` tags
-- No parentheses needed for zero-argument function calls
-- `#{...}#` for inline expression output in `.bx` templates
-- Modern syntax: `?:` null coalescing, `?.` safe navigation
-- Native support for modern data structures
+1. Always filter and save by site
+2. Use `findPublishedContent()` for anything visitors see
+3. Content bodies render as HTML, so let only trusted authors edit; encode custom field values on output
+4. Keep renderers fast, their output is cached per content item
+5. Use custom fields for small string values, not structured data
